@@ -106,7 +106,7 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import {
-      getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot
+      getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // --- CONSTANTS & ROSTER ---
@@ -145,7 +145,7 @@
         icon: "🏹",
         color: "text-amber-300",
         badge: "bg-amber-950/70 border-amber-400/40 text-amber-200",
-        desc: "Se vieni ucciso di notte o al rogo, prima di morire scegli immediatamente un giocatore vivo da portare con te nella tomba."
+        desc: "Ogni notte scegli in anticipo un bersaglio di riserva. Se verrai eliminato (di notte o al rogo), lo porterai silenziosamente con te nella tomba!"
       },
       amante: {
         name: "Amante",
@@ -204,13 +204,13 @@
     // --- FIREBASE INIT ---
     const appId = typeof __app_id !== "undefined" ? __app_id : "lupus-in-tabula-default";
     const firebaseConfig = {
-  apiKey: "AIzaSyD20mZUmcVO6qudeikTCt7MIfLLSEoUgQA",
-  authDomain: "lupus-in-tabula-860b5.firebaseapp.com",
-  projectId: "lupus-in-tabula-860b5",
-  storageBucket: "lupus-in-tabula-860b5.firebasestorage.app",
-  messagingSenderId: "443700249129",
-  appId: "1:443700249129:web:09dfe659a8e5d2b2ddd238"
-};
+      apiKey: "AIzaSyD20mZUmcVO6qudeikTCt7MIfLLSEoUgQA",
+      authDomain: "lupus-in-tabula-860b5.firebaseapp.com",
+      projectId: "lupus-in-tabula-860b5",
+      storageBucket: "lupus-in-tabula-860b5.firebasestorage.app",
+      messagingSenderId: "443700249129",
+      appId: "1:443700249129:web:09dfe659a8e5d2b2ddd238"
+    };
 
     let app, auth, db, currentUser = null;
     let gameRef = null;
@@ -227,7 +227,6 @@
     let cupidSelection = [];
     let isBusyUpdating = false;
 
-    // Utility: DOM helpers
     const $ = (id) => document.getElementById(id);
 
     function showToast(msg, duration = 3000) {
@@ -264,13 +263,26 @@
       if (!("speechSynthesis" in window)) return;
       try {
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
+        // Rimuove emoji, pittogrammi e simboli decorativi
+        const cleanText = String(text || "")
+          .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+          .replace(/[•|]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!cleanText) return;
+
+        const utter = new SpeechSynthesisUtterance(cleanText);
         utter.lang = "it-IT";
-        utter.pitch = 0.62;
-        utter.rate = 0.84;
+        utter.pitch = 0.90;
+        utter.rate = 0.93;
+
         const voices = window.speechSynthesis.getVoices();
-        const itVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith("it"));
-        if (itVoice) utter.voice = itVoice;
+        const itVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith("it"));
+        const bestVoice =
+          itVoices.find(v => /google italiano|luca|federica|paola|alice|elsa/i.test(v.name)) ||
+          itVoices[0];
+        if (bestVoice) utter.voice = bestVoice;
+
         window.speechSynthesis.speak(utter);
       } catch (e) {
         console.warn("Speech synthesis unavailable:", e);
@@ -289,6 +301,7 @@
           role: null,
           originalRole: null,
           lastProtected: null,
+          hunterTarget: null,
           seerHistory: [],
           mediumResult: null,
           copiedRole: null
@@ -296,31 +309,30 @@
       });
 
       return {
-        phase: "LOBBY", // LOBBY | NIGHT | HUNTER_REVENGE | DAY | RUNOFF | ENDED
+        phase: "LOBBY", // LOBBY | NIGHT | DAY | RUNOFF | ENDED
         playerCount,
         dayNumber: 0,
         nightNumber: 0,
         phaseEndsAt: 0,
         players,
-        lovers: [], // [name1, name2]
+        lovers: [],
         cupidDone: false,
         mitomaneDone: false,
         lastLynched: null,
-        pendingHunter: null,
-        pendingAfterHunter: null, // "DAY" | "NIGHT"
         nightActions: {
-          wolfVotes: {}, // { wolfName: targetName }
+          wolfVotes: {},
           seerTarget: null,
           angelTarget: null,
           cupidTargets: [],
-          mitomaneTarget: null
+          mitomaneTarget: null,
+          hunterTarget: null
         },
-        dayVotes: {}, // { voterName: targetName }
-        runoffCandidates: [], // [name1, name2]
-        runoffVotes: {}, // { voterName: targetName }
-        logs: [], // [{ id, text, speech, ts, type }]
+        dayVotes: {},
+        runoffCandidates: [],
+        runoffVotes: {},
+        logs: [],
         announcement: null,
-        winner: null, // { team: "VILLICI"|"LUPI"|"CRICETO", title: "...", subtitle: "..." }
+        winner: null,
         updatedAt: Date.now()
       };
     }
@@ -356,13 +368,13 @@
         if (cricetoAlive) {
           state.winner = {
             team: "CRICETO",
-            title: "Vince il Criceto Mannaro! 🐹",
+            title: "Vince il Criceto Mannaro!",
             subtitle: "Tutti i lupi sono stati eliminati, ma il Criceto è sopravvissuto nell'ombra!"
           };
         } else {
           state.winner = {
             team: "VILLICI",
-            title: "Vincono i Villici! 🌅",
+            title: "Vincono i Villici!",
             subtitle: "Il villaggio è salvo: l'ultimo Lupo Mannaro è caduto."
           };
         }
@@ -376,13 +388,13 @@
         if (cricetoAlive) {
           state.winner = {
             team: "CRICETO",
-            title: "Vince il Criceto Mannaro! 🐹",
+            title: "Vince il Criceto Mannaro!",
             subtitle: "I lupi credevano di aver vinto, ma il Criceto Mannaro è ancora vivo!"
           };
         } else {
           state.winner = {
             team: "LUPI",
-            title: "Vincono i Lupi Mannari! 🐺",
+            title: "Vincono i Lupi Mannari!",
             subtitle: "I lupi hanno preso il controllo del villaggio. Cala l'oscurità eterna."
           };
         }
@@ -395,20 +407,41 @@
       return false;
     }
 
-    function applyHeartbreak(state, newlyDeadSet) {
-      if (!state.lovers || state.lovers.length !== 2) return [];
-      const [l1, l2] = state.lovers;
-      const extraDead = [];
-      if (newlyDeadSet.has(l1) && state.players[l2]?.alive) {
-        state.players[l2].alive = false;
-        newlyDeadSet.add(l2);
-        extraDead.push(l2);
-      } else if (newlyDeadSet.has(l2) && state.players[l1]?.alive) {
-        state.players[l1].alive = false;
-        newlyDeadSet.add(l1);
-        extraDead.push(l1);
+    // Risolve morti a catena (Cacciatore preventivo + Crepacuore Amanti) senza mai rivelare ruoli
+    function applyCascadingDeaths(state, initialDeadSet) {
+      let changed = true;
+      while (changed) {
+        changed = false;
+
+        // 1. Controlla se tra i morti di questo turno c'è il Cacciatore con bersaglio preventivo
+        for (const name of [...initialDeadSet]) {
+          const pl = state.players[name];
+          if (pl && pl.role === "cacciatore" && pl.hunterTarget) {
+            const target = pl.hunterTarget;
+            pl.hunterTarget = null; // Scatta una sola volta
+            if (state.players[target]?.alive) {
+              state.players[target].alive = false;
+              initialDeadSet.add(target);
+              changed = true;
+            }
+          }
+        }
+
+        // 2. Controlla se uno degli Amanti è morto → crepacuore silenzioso
+        if (state.lovers && state.lovers.length === 2) {
+          const [l1, l2] = state.lovers;
+          if (initialDeadSet.has(l1) && state.players[l2]?.alive) {
+            state.players[l2].alive = false;
+            initialDeadSet.add(l2);
+            changed = true;
+          } else if (initialDeadSet.has(l2) && state.players[l1]?.alive) {
+            state.players[l1].alive = false;
+            initialDeadSet.add(l1);
+            changed = true;
+          }
+        }
       }
-      return extraDead;
+      return [...initialDeadSet];
     }
 
     async function saveGameState(nextState) {
@@ -432,6 +465,7 @@
         next.players[name].originalRole = r;
         next.players[name].alive = true;
         next.players[name].lastProtected = null;
+        next.players[name].hunterTarget = null;
         next.players[name].seerHistory = [];
         next.players[name].mediumResult = null;
         next.players[name].copiedRole = null;
@@ -442,13 +476,11 @@
       next.cupidDone = false;
       next.mitomaneDone = false;
       next.lastLynched = null;
-      next.pendingHunter = null;
-      next.pendingAfterHunter = null;
       next.nightNumber = 1;
       next.dayNumber = 0;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null };
+      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null };
       next.dayVotes = {};
       next.runoffCandidates = [];
       next.runoffVotes = {};
@@ -457,8 +489,8 @@
       next.logs = [];
       addLog(
         next,
-        `🌙 NOTTE 1: Tutti chiudono gli occhi. I ruoli attivi hanno ${NIGHT_DURATION_SEC} secondi.`,
-        "È calata la prima notte sul villaggio. Tutti gli abitanti chiudono gli occhi. Che la caccia abbia inizio!",
+        `NOTTE 1: Tutti chiudono gli occhi. I ruoli attivi hanno ${NIGHT_DURATION_SEC} secondi.`,
+        "È calata la prima notte sul villaggio. Tutti gli abitanti chiudono gli occhi. Che la caccia abbia inizio.",
         "night"
       );
 
@@ -475,6 +507,12 @@
         const announcements = [];
         const speechParts = ["Il sole sorge sul villaggio."];
         const newlyDead = new Set();
+
+        // 0. Salva scelta preventiva del Cacciatore
+        const hunterName = activeNames.find(n => next.players[n].role === "cacciatore" && next.players[n].alive);
+        if (hunterName && actions.hunterTarget) {
+          next.players[hunterName].hunterTarget = actions.hunterTarget;
+        }
 
         // 1. Cupid link (Night 1)
         if (next.nightNumber === 1 && !next.cupidDone && Array.isArray(actions.cupidTargets) && actions.cupidTargets.length === 2) {
@@ -560,47 +598,30 @@
           }
         }
 
-        // 7. Heartbreak check
-        const heartbreakDead = applyHeartbreak(next, newlyDead);
+        // 7. Cascading deaths (Hunter preventivo + Heartbreak Amanti) - ZERO role leaks
+        const deadList = applyCascadingDeaths(next, newlyDead);
 
-        // Announcements (Strictly NO role reveals!)
-        const deadList = [...newlyDead];
         if (deadList.length === 0) {
-          announcements.push("Nessuno è morto stanotte!");
+          announcements.push("Nessuno è morto stanotte.");
           speechParts.push("Miracolosamente, nessuno è morto durante la notte.");
+        } else if (deadList.length === 1) {
+          announcements.push(`Stanotte è stato trovato senza vita: ${deadList[0]}.`);
+          speechParts.push(`Durante la notte è stato trovato senza vita ${deadList[0]}.`);
         } else {
-          const namesStr = deadList.join(", ");
-          announcements.push(`Stanotte è/sono morti: ${namesStr}.`);
-          speechParts.push(`Durante la notte sono morti: ${namesStr}.`);
-          if (heartbreakDead.length > 0) {
-            announcements.push(`💔 Un amore spezzato ha causato una morte per crepacuore!`);
-            speechParts.push(`Un amore spezzato ha causato una morte per crepacuore.`);
-          }
+          const namesStr = shuffle(deadList).join(", ");
+          announcements.push(`Stanotte sono stati trovati senza vita: ${namesStr}.`);
+          speechParts.push(`Durante la notte sono stati trovati senza vita: ${namesStr}.`);
         }
 
         if (newWolfAlert) {
-          announcements.push("🐺 Attenzione! C'è un nuovo lupo in città!");
-          speechParts.push("Attenzione! C'è un nuovo lupo in città!");
+          announcements.push("Attenzione: c'è un nuovo lupo in città!");
+          speechParts.push("Attenzione. C'è un nuovo lupo in città.");
         }
 
         const fullAnnouncement = announcements.join(" ");
-        addLog(next, `☀️ GIORNO ${next.nightNumber}: ${fullAnnouncement}`, speechParts.join(" "), "day");
+        addLog(next, `GIORNO ${next.nightNumber}: ${fullAnnouncement}`, speechParts.join(" "), "day");
         next.announcement = fullAnnouncement;
 
-        // 8. Check if Hunter died tonight
-        const deadHunter = deadList.find(n => next.players[n].role === "cacciatore");
-        if (deadHunter) {
-          next.phase = "HUNTER_REVENGE";
-          next.pendingHunter = deadHunter;
-          next.pendingAfterHunter = "DAY";
-          next.dayNumber = next.nightNumber;
-          next.phaseEndsAt = 0;
-          addLog(next, `🏹 Il Cacciatore (${deadHunter}) è stato colpito! Deve scegliere chi portare con sé.`, "Il Cacciatore è caduto! Prima di esalare l'ultimo respiro, scocca la sua freccia.", "danger");
-          await saveGameState(next);
-          return;
-        }
-
-        // 9. Check victory condition
         if (checkVictoryCondition(next)) {
           await saveGameState(next);
           return;
@@ -611,42 +632,33 @@
         next.phase = "DAY";
         next.phaseEndsAt = Date.now() + DAY_DURATION_SEC * 1000;
         next.dayVotes = {};
-        next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null };
+        next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null };
         await saveGameState(next);
       } finally {
         isBusyUpdating = false;
       }
     }
 
-    async function executeEliminationAndProceed(next, victimName, originPhase) {
+    async function executeEliminationAndProceed(next, victimName) {
       const newlyDead = new Set([victimName]);
       next.players[victimName].alive = false;
       next.lastLynched = victimName;
 
-      const heartbreakDead = applyHeartbreak(next, newlyDead);
-      let msg = `⚖️ Il villaggio ha condannato al rogo: ${victimName}.`;
+      // Risolve eventuali morti a catena (Cacciatore preventivo / Amanti) senza rivelare alcun ruolo
+      const deadList = applyCascadingDeaths(next, newlyDead);
+      const extras = deadList.filter(n => n !== victimName);
+
+      let msg = `Il villaggio ha condannato al rogo: ${victimName}.`;
       let speech = `Il villaggio ha emesso la sua sentenza. ${victimName} sale sul rogo.`;
 
-      if (heartbreakDead.length > 0) {
-        msg += ` 💔 ${heartbreakDead.join(", ")} muore di crepacuore!`;
-        speech += ` Per il dolore, anche ${heartbreakDead.join(", ")} muore di crepacuore.`;
+      if (extras.length > 0) {
+        const extraStr = extras.join(", ");
+        msg += ` Poco dopo, anche ${extraStr} viene trovato senza vita.`;
+        speech += ` Poco dopo, anche ${extraStr} viene trovato senza vita.`;
       }
 
       addLog(next, msg, speech, "danger");
       next.announcement = msg;
-
-      // Check Hunter revenge
-      const deadList = [...newlyDead];
-      const deadHunter = deadList.find(n => next.players[n].role === "cacciatore");
-      if (deadHunter) {
-        next.phase = "HUNTER_REVENGE";
-        next.pendingHunter = deadHunter;
-        next.pendingAfterHunter = "NIGHT";
-        next.phaseEndsAt = 0;
-        addLog(next, `🏹 Il Cacciatore (${deadHunter}) è caduto al rogo! Deve scegliere una vittima.`, "Il Cacciatore è caduto! Scocca la tua ultima freccia.", "danger");
-        await saveGameState(next);
-        return;
-      }
 
       if (checkVictoryCondition(next)) {
         await saveGameState(next);
@@ -657,13 +669,13 @@
       next.nightNumber = next.dayNumber + 1;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null };
+      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null };
       next.dayVotes = {};
       next.runoffCandidates = [];
       next.runoffVotes = {};
       addLog(
         next,
-        `🌙 NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`,
+        `NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`,
         `È calata la notte numero ${next.nightNumber}. Tutti chiudono gli occhi.`,
         "night"
       );
@@ -693,7 +705,7 @@
           next.phase = "NIGHT";
           next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
           next.dayVotes = {};
-          addLog(next, `🌙 NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`, `È calata la notte numero ${next.nightNumber}.`, "night");
+          addLog(next, `NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`, `È calata la notte numero ${next.nightNumber}.`, "night");
           await saveGameState(next);
           return;
         }
@@ -702,9 +714,8 @@
         const tied = entries.filter(e => e[1] === topScore).map(e => e[0]);
 
         if (tied.length === 1) {
-          await executeEliminationAndProceed(next, tied[0], "DAY");
+          await executeEliminationAndProceed(next, tied[0]);
         } else {
-          // Trigger forced RUNOFF between top 2 tied candidates
           const candidates = tied.slice(0, 2);
           next.phase = "RUNOFF";
           next.runoffCandidates = candidates;
@@ -712,8 +723,8 @@
           next.phaseEndsAt = Date.now() + RUNOFF_DURATION_SEC * 1000;
           addLog(
             next,
-            `⚖️ PAREGGIO! Ballottaggio forzato (30s) tra ${candidates[0]} e ${candidates[1]}. Tutti i vivi devono votare!`,
-            `Attenzione, c'è un pareggio! Parte il ballottaggio forzato tra ${candidates[0]} e ${candidates[1]}. Tutti i vivi devono votare entro trenta secondi.`,
+            `PAREGGIO! Ballottaggio forzato (30s) tra ${candidates[0]} e ${candidates[1]}. Tutti i vivi devono votare!`,
+            `Attenzione, c'è un pareggio. Parte il ballottaggio forzato tra ${candidates[0]} e ${candidates[1]}. Tutti i vivi devono votare entro trenta secondi.`,
             "danger"
           );
           await saveGameState(next);
@@ -738,53 +749,7 @@
         if (v2 > v1) chosen = c2;
         else if (v1 === v2) chosen = Math.random() < 0.5 ? c1 : c2;
 
-        await executeEliminationAndProceed(next, chosen, "RUNOFF");
-      } finally {
-        isBusyUpdating = false;
-      }
-    }
-
-    async function resolveHunterRevenge(currentState, targetName) {
-      if (isBusyUpdating) return;
-      isBusyUpdating = true;
-      try {
-        const next = structuredClone(currentState);
-        const hunter = next.pendingHunter;
-        const newlyDead = new Set([targetName]);
-        next.players[targetName].alive = false;
-        const heartbreakDead = applyHeartbreak(next, newlyDead);
-
-        let msg = `🏹 Il Cacciatore (${hunter}) ha portato con sé ${targetName}!`;
-        let speech = `Prima di morire, il Cacciatore ha colpito ${targetName}!`;
-        if (heartbreakDead.length > 0) {
-          msg += ` 💔 ${heartbreakDead.join(", ")} muore di crepacuore!`;
-          speech += ` Per il dolore, muore anche ${heartbreakDead.join(", ")}.`;
-        }
-        addLog(next, msg, speech, "danger");
-        next.announcement = msg;
-        next.pendingHunter = null;
-
-        if (checkVictoryCondition(next)) {
-          await saveGameState(next);
-          return;
-        }
-
-        if (next.pendingAfterHunter === "DAY") {
-          next.phase = "DAY";
-          next.phaseEndsAt = Date.now() + DAY_DURATION_SEC * 1000;
-          next.dayVotes = {};
-          next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null };
-        } else {
-          next.nightNumber = next.dayNumber + 1;
-          next.phase = "NIGHT";
-          next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-          next.dayVotes = {};
-          next.runoffCandidates = [];
-          next.runoffVotes = {};
-          next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null };
-          addLog(next, `🌙 NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`, `È calata la notte numero ${next.nightNumber}.`, "night");
-        }
-        await saveGameState(next);
+        await executeEliminationAndProceed(next, chosen);
       } finally {
         isBusyUpdating = false;
       }
@@ -804,7 +769,6 @@
       const el = document.getElementById("live-timer");
       if (el) el.textContent = formatTime(remaining);
 
-      // Only the PC "screen" view automatically advances expired timers (prevents race conditions across 9 phones)
       if (myRoleMode === "screen" && remaining <= 0 && !isBusyUpdating) {
         if (gameState.phase === "NIGHT") resolveNight(gameState);
         else if (gameState.phase === "DAY") resolveDayVotes(gameState);
@@ -816,13 +780,13 @@
       const roster = getActiveNames(state);
       const playerButtons = roster.map(name => {
         const p = state.players[name];
-        const isClaimed = !!p?.claimedBy && p.claimedBy !== currentUser.uid;
+        const isClaimed = Boolean(p?.claimedBy && p.claimedBy !== currentUser?.uid);
         return `
           <button
             data-claim="${name}"
             ${isClaimed ? "disabled" : ""}
             class="gothic-card rounded-2xl p-4 text-center transition-all flex flex-col items-center justify-center gap-1
-              ${isClaimed ? "opacity-40 cursor-not-allowed" : "hover:border-amber-200/70 hover:scale-[1.02] cursor-pointer"}">
+              ${isClaimed ? "opacity-35 cursor-not-allowed pointer-events-none" : "hover:border-amber-200/70 hover:scale-[1.02] cursor-pointer"}">
             <span class="text-2xl">${isClaimed ? "🔒" : "👤"}</span>
             <span class="font-gothic text-lg text-[#e2c799]">${name}</span>
             <span class="text-[11px] uppercase tracking-wider ${isClaimed ? "text-red-400" : "text-emerald-400"}">
@@ -939,32 +903,6 @@
         `;
       }
 
-      // HUNTER REVENGE (for the Hunter)
-      else if (state.phase === "HUNTER_REVENGE") {
-        if (state.pendingHunter === myPlayerName) {
-          bodyHtml = `
-            <div class="gothic-card rounded-2xl p-5 border-red-500/60 text-center">
-              <div class="text-4xl mb-2">🏹</div>
-              <h2 class="font-gothic text-xl text-red-400 mb-1">Vendetta del Cacciatore!</h2>
-              <p class="text-slate-300 text-sm mb-4">Sei stato colpito. Scegli chi portare con te nella tomba:</p>
-              <div class="grid grid-cols-2 gap-2.5">
-                ${aliveNames.filter(n => n !== myPlayerName).map(n => `
-                  <button data-hunter-target="${n}" class="btn-crimson py-3 px-3 rounded-xl text-sm">${n}</button>
-                `).join("")}
-              </div>
-            </div>
-          `;
-        } else {
-          bodyHtml = `
-            <div class="gothic-card rounded-2xl p-6 text-center">
-              <div class="text-4xl mb-2">🏹</div>
-              <h2 class="font-gothic text-xl text-[#e2c799] mb-2">Il Cacciatore è caduto!</h2>
-              <p class="text-slate-300 text-sm">Attendi che ${state.pendingHunter} scelga la sua ultima vittima...</p>
-            </div>
-          `;
-        }
-      }
-
       // DEAD (Ghost)
       else if (!p.alive) {
         bodyHtml = `
@@ -1001,6 +939,22 @@
                 </button>
               `).join("")}
             </div>
+          `;
+        } else if (p.role === "cacciatore") {
+          const chosen = na.hunterTarget || p.hunterTarget;
+          const targets = aliveNames.filter(n => n !== myPlayerName);
+          actionHtml = `
+            <h3 class="font-gothic text-lg text-amber-300 mb-1">🏹 Bersaglio di riserva</h3>
+            <p class="text-xs text-slate-300 mb-3">Scegli chi porterai con te se dovessi morire stanotte o al rogo.</p>
+            <div class="grid grid-cols-2 gap-2.5">
+              ${targets.map(n => `
+                <button data-hunter-night-target="${n}" class="py-3 px-2 rounded-xl text-sm font-semibold border transition-all
+                  ${chosen === n ? "bg-amber-700 border-amber-300 text-white" : "btn-ghost"}">
+                  ${chosen === n ? "🎯 " : ""}${n}
+                </button>
+              `).join("")}
+            </div>
+            ${chosen ? `<p class="text-xs text-emerald-300 mt-3">Bersaglio attuale: <strong>${chosen}</strong></p>` : ""}
           `;
         } else if (p.role === "veggente") {
           const chosen = na.seerTarget;
@@ -1086,7 +1040,6 @@
             </div>
           `;
         } else {
-          // Passive / fake action UI
           actionHtml = `
             <h3 class="font-gothic text-lg text-[#e2c799] mb-1">🌙 Notte silenziosa</h3>
             <p class="text-xs text-amber-200/90 mb-3">Fingi di cliccare sullo schermo per non dare nell'occhio!</p>
@@ -1162,7 +1115,6 @@
         `;
       }
 
-      // Role Card (always visible privately to the player after lobby)
       const privateRoleCard = (state.phase !== "LOBBY" && state.phase !== "ENDED" && roleInfo) ? `
         <div class="gothic-card rounded-2xl p-4 mt-2">
           <div class="flex items-center justify-between mb-1">
@@ -1200,7 +1152,6 @@
       const phaseLabel = {
         LOBBY: "LOBBY",
         NIGHT: `NOTTE ${state.nightNumber}`,
-        HUNTER_REVENGE: "VENDETTA CACCIATORE",
         DAY: `GIORNO ${state.dayNumber}`,
         RUNOFF: "BALLOTTAGGIO",
         ENDED: "FINE PARTITA"
@@ -1210,7 +1161,7 @@
         ? "text-indigo-300"
         : state.phase === "DAY"
           ? "text-amber-300"
-          : state.phase === "RUNOFF" || state.phase === "HUNTER_REVENGE"
+          : state.phase === "RUNOFF"
             ? "text-red-400"
             : state.phase === "ENDED"
               ? "text-emerald-300"
@@ -1318,16 +1269,33 @@
       const m9 = $("mode-9");
       if (m9) m9.onclick = () => saveGameState(createInitialGameState(9));
 
-      // Claim player name
+      // Claim player name with Firestore Transaction (prevents double-claiming / race conditions)
       document.querySelectorAll("[data-claim]").forEach(btn => {
         btn.onclick = async () => {
           const name = btn.dataset.claim;
-          if (gameState.players[name].claimedBy && gameState.players[name].claimedBy !== currentUser.uid) return;
-          const next = structuredClone(gameState);
-          next.players[name].claimedBy = currentUser.uid;
-          myRoleMode = "player";
-          myPlayerName = name;
-          await saveGameState(next);
+          try {
+            await runTransaction(db, async (tx) => {
+              const snap = await tx.get(gameRef);
+              if (!snap.exists()) return;
+              const data = snap.data();
+              if (data.players[name]?.claimedBy && data.players[name].claimedBy !== currentUser.uid) {
+                throw new Error("TAKEN");
+              }
+              data.players[name].claimedBy = currentUser.uid;
+              data.updatedAt = Date.now();
+              tx.set(gameRef, data);
+            });
+            myRoleMode = "player";
+            myPlayerName = name;
+            renderApp();
+          } catch (e) {
+            if (e.message === "TAKEN") {
+              showToast(`${name} è già stato scelto da un altro dispositivo!`);
+            } else {
+              console.error(e);
+              showToast("Errore nella selezione del nome. Riprova.");
+            }
+          }
         };
       });
 
@@ -1336,8 +1304,7 @@
       if (scr) scr.onclick = () => {
         myRoleMode = "screen";
         myPlayerName = null;
-        // Unlock Web Speech on user gesture
-        speakText("Benvenuti nel villaggio. Io sono la voce dello stregone.");
+        speakText("Benvenuti nel villaggio. Io sono la voce del narratore.");
         renderApp();
       };
 
@@ -1353,7 +1320,7 @@
       const vBtn = $("btn-toggle-voice");
       if (vBtn) vBtn.onclick = () => {
         voiceEnabled = !voiceEnabled;
-        if (voiceEnabled) speakText("Voce del vecchio stregone attivata.");
+        if (voiceEnabled) speakText("Voce del narratore attivata.");
         renderApp();
       };
 
@@ -1378,6 +1345,16 @@
           next.nightActions.wolfVotes[myPlayerName] = btn.dataset.wolfVote;
           await saveGameState(next);
           showToast(`Voto lupo: ${btn.dataset.wolfVote}`);
+        };
+      });
+
+      document.querySelectorAll("[data-hunter-night-target]").forEach(btn => {
+        btn.onclick = async () => {
+          const next = structuredClone(gameState);
+          next.nightActions.hunterTarget = btn.dataset.hunterNightTarget;
+          next.players[myPlayerName].hunterTarget = btn.dataset.hunterNightTarget;
+          await saveGameState(next);
+          showToast(`Bersaglio di riserva: ${btn.dataset.hunterNightTarget}`);
         };
       });
 
@@ -1411,7 +1388,7 @@
             const next = structuredClone(gameState);
             next.nightActions.cupidTargets = [...cupidSelection];
             await saveGameState(next);
-            showToast(`Amanti scelti: ${cupidSelection[0]} & ${cupidSelection[1]}`);
+            showToast(`Amanti scelti: ${cupidSelection[0]} e ${cupidSelection[1]}`);
           } else {
             renderApp();
           }
@@ -1432,13 +1409,6 @@
           fakeActionClicked = btn.dataset.fakeAction;
           showToast("Azione registrata.");
           renderApp();
-        };
-      });
-
-      // Hunter Revenge
-      document.querySelectorAll("[data-hunter-target]").forEach(btn => {
-        btn.onclick = async () => {
-          await resolveHunterRevenge(gameState, btn.dataset.hunterTarget);
         };
       });
 
@@ -1519,7 +1489,6 @@
             if (!docSnap.exists()) return;
             gameState = docSnap.data();
 
-            // Announce newest public log on PC/Master screen
             const latestLog = gameState.logs?.[0];
             if (myRoleMode === "screen" && latestLog && latestLog.id !== lastSpokenEventId) {
               lastSpokenEventId = latestLog.id;
