@@ -203,9 +203,14 @@
 
     // --- FIREBASE INIT ---
     const appId = typeof __app_id !== "undefined" ? __app_id : "lupus-in-tabula-default";
-    const firebaseConfig = typeof __firebase_config !== "undefined"
-      ? JSON.parse(__firebase_config)
-      : {};
+    const firebaseConfig = {
+  apiKey: "AIzaSyD20mZUmcVO6qudeikTCt7MIfLLSEoUgQA",
+  authDomain: "lupus-in-tabula-860b5.firebaseapp.com",
+  projectId: "lupus-in-tabula-860b5",
+  storageBucket: "lupus-in-tabula-860b5.firebasestorage.app",
+  messagingSenderId: "443700249129",
+  appId: "1:443700249129:web:09dfe659a8e5d2b2ddd238"
+};
 
     let app, auth, db, currentUser = null;
     let gameRef = null;
