@@ -299,17 +299,17 @@
       return (
         `Buonasera... Sono felice di dare il benvenuto a ${namesFormatted}. ` +
         `Questa sera, il destino del villaggio è nelle vostre mani. ` +
-        `Il gioco si alterna inesorabilmente tra la Notte, della durata di sessanta secondi, in cui le ombre si muovono in silenzio, ` +
-        `e il Giorno, in cui avrete cinque minuti per discutere, accusare e mandare al rogo un sospettato. ` +
+        `Il gioco si alterna inesorabilmente tra la Notte, della durata di trenta secondi, in cui le ombre si muovono in silenzio, ` +
+        `e il Giorno, in cui avrete novanta secondi per discutere, accusare e mandare al rogo un sospettato. ` +
         `In questa partita si nascondono tra voi: ${rolesList} ` +
         `Non temete se non ricordate ogni dettaglio: appena inizierà la prima notte, sui vostri cellulari troverete sempre la scheda descrittiva del vostro ruolo segreto. ` +
         `Quando sarete pronti... calerà l'oscurità.`
       );
     }
 
-    const NIGHT_DURATION_SEC = 60;
+    const NIGHT_DURATION_SEC = 30;
     const WOLF_DURATION_SEC = 15;
-    const DAY_DURATION_SEC = 300;
+    const DAY_DURATION_SEC = 90;
     const RUNOFF_DURATION_SEC = 30;
 
     // --- FIREBASE INIT ---
@@ -1125,26 +1125,26 @@
           }
         }
 
-        // Sussurro notturno a metà notte
+        // Sussurro notturno a metà notte (15s dalla fine su 30s)
         if (
           gameState.phase === "NIGHT" &&
-          remaining <= 30000 &&
-          remaining > 27000 &&
+          remaining <= 15000 &&
+          remaining > 12000 &&
           midNightWhisperedForNight !== gameState.nightNumber
         ) {
           midNightWhisperedForNight = gameState.nightNumber;
           speakText(pickLine("midNightWhisper"));
         }
 
-        // Sproni del narratore durante i 5 minuti di giorno (a 3:30 e a 1:30 dalla fine)
+        // Sproni del narratore durante i 90 secondi di giorno (a 60s e a 25s dalla fine)
         if (gameState.phase === "DAY") {
           const dayKey = gameState.dayNumber;
           if (!dayPromptStepForDay[dayKey]) dayPromptStepForDay[dayKey] = 0;
 
-          if (remaining <= 210000 && remaining > 205000 && dayPromptStepForDay[dayKey] < 1) {
+          if (remaining <= 60000 && remaining > 55000 && dayPromptStepForDay[dayKey] < 1) {
             dayPromptStepForDay[dayKey] = 1;
             speakText(pickLine("dayPrompt"));
-          } else if (remaining <= 90000 && remaining > 85000 && dayPromptStepForDay[dayKey] < 2) {
+          } else if (remaining <= 25000 && remaining > 20000 && dayPromptStepForDay[dayKey] < 2) {
             dayPromptStepForDay[dayKey] = 2;
             speakText(pickLine("dayPrompt"));
           }
@@ -1493,38 +1493,49 @@
             </div>
           `;
         } else if (p.role === "medium" && state.nightNumber >= 2) {
-          const mr = p.mediumResult;
-          actionHtml = `
-            <h3 class="font-gothic text-lg text-teal-300 mb-2">🕯️ Visione del Medium</h3>
-            ${mr
-              ? `<div class="p-3 rounded-xl bg-teal-950/60 border border-teal-400/30 text-sm text-teal-100 mb-3">
-                   Il condannato <strong>${mr.target}</strong> era: <strong>${mr.isWolf ? "UN LUPO 🐺" : "NON UN LUPO ✅"}</strong>
-                 </div>`
-              : `<p class="text-xs text-slate-400 mb-3">Nessun condannato recente da interrogare.</p>`
-            }
-            <p class="text-xs text-amber-200/80 mb-2">Fingi di cliccare sullo schermo per non dare nell'occhio:</p>
-            <div class="grid grid-cols-2 gap-2">
-              ${aliveNames.filter(n => n !== myPlayerName).map(n => `
-                <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
-                  ${fakeActionClicked === n ? "✓ " : ""}${n}
-                </button>
-              `).join("")}
-            </div>
-          `;
-        } else {
-          actionHtml = `
-            <h3 class="font-gothic text-lg text-[#e2c799] mb-1">🌙 Notte silenziosa</h3>
-            <p class="text-xs text-amber-200/90 mb-3">Fingi di cliccare sullo schermo per non dare nell'occhio!</p>
-            <div class="grid grid-cols-2 gap-2">
-              ${aliveNames.filter(n => n !== myPlayerName).map(n => `
-                <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
-                  ${fakeActionClicked === n ? "✓ " : ""}${n}
-                </button>
-              `).join("")}
-            </div>
-            ${fakeActionClicked ? `<p class="text-xs text-slate-400 mt-2">Azione simulata registrata.</p>` : ""}
-          `;
-        }
+          const deadNames = roster.filter(n => !state.players[n]?.alive);
+          const history = p.mediumHistory || [];
+          const thisNightCheck = history.find(h => h.night === state.nightNumber);
+          const alreadyChecked = Boolean(thisNightCheck || na.mediumTarget);
+
+          if (deadNames.length === 0) {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-teal-300 mb-2">🕯️ Visione del Medium</h3>
+              <p class="text-xs text-slate-400 mb-3">Non ci sono ancora giocatori morti da interrogare.</p>
+              <p class="text-xs text-amber-200/80 mb-2">Fingi di cliccare sullo schermo per non dare nell'occhio:</p>
+              <div class="grid grid-cols-2 gap-2">
+                ${aliveNames.filter(n => n !== myPlayerName).map(n => `
+                  <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
+                    ${fakeActionClicked === n ? "✓ " : ""}${n}
+                  </button>
+                `).join("")}
+              </div>
+            `;
+          } else {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-teal-300 mb-1">🕯️ Interroga un morto</h3>
+              ${thisNightCheck
+                ? `<div class="mb-3 p-3 rounded-xl border text-sm font-semibold text-center
+                    ${thisNightCheck.isWolf ? "bg-red-950/70 border-red-400/60 text-red-100" : "bg-emerald-950/70 border-emerald-400/60 text-emerald-100"}">
+                    Esito immediato (Notte ${thisNightCheck.night}):<br/>
+                    <strong>${thisNightCheck.target}</strong> era ${thisNightCheck.isWolf ? "UN LUPO! 🐺" : "NON un Lupo ✅"}
+                   </div>
+                   <p class="text-xs text-slate-400 mb-3 text-center">Hai già interrogato un'anima stanotte. Attendi l'alba.</p>`
+                : `<p class="text-xs text-slate-300 mb-3">Scegli un giocatore morto per scoprire subito se era un Lupo. Poi il potere si bloccherà fino alla prossima notte.</p>`
+              }
+              <div class="grid grid-cols-2 gap-2.5">
+                ${deadNames.map(n => `
+                  <button
+                    data-medium-target="${n}"
+                    ${alreadyChecked ? "disabled" : ""}
+                    class="py-3 px-2 rounded-xl text-sm font-semibold border transition-all
+                      ${thisNightCheck?.target === n ? "bg-teal-700 border-teal-300 text-white" : alreadyChecked ? "opacity-35 cursor-not-allowed bg-slate-900 border-slate-800 text-slate-500" : "btn-ghost"}">
+                    ${thisNightCheck?.target === n ? "🕯️ " : "💀 "}${n}
+                  </button>
+                `).join("")}
+              </div>
+            `;
+          }
 
         bodyHtml = `
           <div class="gothic-card rounded-2xl p-5 mb-4">
@@ -1547,6 +1558,16 @@
               <span id="live-timer" class="font-gothic text-xl text-[#e2c799]">${formatTime(state.phaseEndsAt - Date.now())}</span>
             </div>
             ${state.announcement ? `<div class="p-3 rounded-xl bg-amber-950/35 border border-amber-200/30 text-sm text-amber-100 mb-4">${state.announcement}</div>` : ""}
+            ${(voteCounts[myPlayerName] || 0) > 0 ? `
+              <div class="mb-4 p-3 rounded-xl bg-red-950/70 border border-red-400/60 text-center">
+                <div class="text-xs uppercase tracking-wider text-red-200 font-semibold">Attenzione: voti contro di te</div>
+                <div class="font-gothic text-2xl text-white mt-0.5">${voteCounts[myPlayerName]} ${voteCounts[myPlayerName] === 1 ? "voto" : "voti"}</div>
+              </div>
+            ` : `
+              <div class="mb-4 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-center text-xs text-slate-400">
+                Nessun voto contro di te al momento (0).
+              </div>
+            `}
             <h3 class="font-gothic text-lg text-[#e2c799] mb-2">Vota chi mandare al rogo</h3>
             <div class="grid grid-cols-2 gap-2.5">
               ${aliveNames.filter(n => n !== myPlayerName).map(n => `
@@ -1950,22 +1971,23 @@
         };
       });
 
-      document.querySelectorAll("[data-seer-target]").forEach(btn => {
+     document.querySelectorAll("[data-medium-target]").forEach(btn => {
         btn.onclick = async () => {
-          const target = btn.dataset.seerTarget;
+          const target = btn.dataset.mediumTarget;
           const next = structuredClone(gameState);
-          const already = (next.players[myPlayerName].seerHistory || []).some(h => h.night === next.nightNumber);
-          if (already || next.nightActions.seerTarget) return;
+          const history = next.players[myPlayerName].mediumHistory || [];
+          const already = history.some(h => h.night === next.nightNumber);
+          if (already || next.nightActions.mediumTarget) return;
 
           const targetRole = next.players[target]?.role;
           const isWolf = targetRole === "lupo";
-          next.nightActions.seerTarget = target;
-          next.players[myPlayerName].seerHistory = [
+          next.nightActions.mediumTarget = target;
+          next.players[myPlayerName].mediumHistory = [
             { night: next.nightNumber, target, isWolf },
-            ...(next.players[myPlayerName].seerHistory || [])
+            ...history
           ];
           await saveGameState(next);
-          showToast(isWolf ? `${target} È UN LUPO!` : `${target} NON è un Lupo.`);
+          showToast(isWolf ? `${target} era UN LUPO!` : `${target} NON era un Lupo.`);
         };
       });
 
