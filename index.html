@@ -223,11 +223,23 @@
         "Il tempo sta per scadere. Le ombre prendono la loro decisione.",
         "Un ramo si spezza nel bosco vicino. Presto sorgerà l'alba."
       ],
+      dayPrompt: [
+        "Non restate in silenzio: osservate chi evita lo sguardo, chi accusa troppo in fretta o chi difende con troppa foga.",
+        "Abitanti, il tempo scorre. Fate domande dirette, confrontate le vostre versioni e fate emergere le contraddizioni.",
+        "Ricordate: un lupo si nasconde meglio dietro le parole gentili che nel buio. Chi vi ha davvero convinto fino ad ora?",
+        "Non aspettate gli ultimi secondi per votare. Esprimete i vostri sospetti e mettete alla prova le alleanze.",
+        "Manca poco alla chiusura del voto. Riflettete bene prima di condannare qualcuno al rogo."
+      ],
       dawnNoDeath: [
         "Il sole sorge timido sulle case. Miracolosamente, stanotte nessuno ha perso la vita. Ma non abbassate la guardia.",
         "Le campane dell'alba suonano una melodia di sollievo: nessun corpo è stato trovato nella piazza. I lupi hanno fallito.",
         "La nebbia del mattino si dissolve e tutti gli abitanti sono ancora in vita. Per ora, la morte ha risparmiato il villaggio.",
         "Qualcuno ha vegliato nell'oscurità: stanotte il sangue non ha macchiato il selciato. Nessun morto."
+      ],
+      dawnFirstNightDeath: [
+        "Ma guarda che sventura... {names} non ha resistito più di una notte. Il suo corpo viene trovato senza vita alle prime luci dell'alba.",
+        "Non ha fatto nemmeno in tempo a vedere il secondo giorno. Stanotte la morte si è già presa {names}.",
+        "La prima notte ha già chiesto il suo tributo di sangue: purtroppo {names} non è più tra noi."
       ],
       dawnOneDeath: [
         "Un urlo squarcia il silenzio del mattino. Durante la notte è stato trovato senza vita: {names}.",
@@ -245,10 +257,13 @@
         "Le torce si alzano al cielo. Il destino di {name} è segnato: la piazza ha scelto il rogo.",
         "Il martello del giudizio è calato. {name} viene condannato al rogo dal villaggio."
       ],
-      lynchExtras: [
-        "Poco dopo, anche {extras} viene trovato senza vita.",
-        "Ma la tragedia non finisce qui: nelle stesse ore, {extras} esala l'ultimo respiro.",
-        "Il destino ha voluto un altro tributo: anche {extras} cade senza vita."
+      heartbreakDeath: [
+        "Con la morte di {from}, muore di crepacuore anche {to}.",
+        "Il destino degli innamorati è crudele: alla notizia della fine di {from}, anche {to} si lascia morire di crepacuore."
+      ],
+      hunterEchoDeath: [
+        "Poco dopo, anche {to} viene trovato senza vita, come colpito da un ultimo gesto di vendetta.",
+        "Un attimo prima che il silenzio cali, anche {to} cade a terra senza vita."
       ],
       runoff: [
         "Attenzione, la piazza è divisa! C'è un pareggio tra {c1} e {c2}. Parte il ballottaggio forzato di trenta secondi: tutti i vivi devono scegliere.",
@@ -319,6 +334,7 @@
     let localTimerInterval = null;
     let lastSpokenEventId = null;
     let midNightWhisperedForNight = null;
+    let dayPromptStepForDay = {};
     let voiceEnabled = true;
     let musicEnabled = true;
     let cupidSelection = [];
@@ -602,7 +618,6 @@
       return state.players ? Object.keys(state.players) : getDefaultRoster(state.playerCount || 8);
     }
 
-    // Calcola il consenso dei lupi vivi (se tutti i lupi vivi hanno votato la stessa persona)
     function getWolfConsensusTarget(state) {
       const activeNames = getActiveNames(state);
       const aliveWolves = activeNames.filter(n => state.players[n]?.alive && state.players[n]?.role === "lupo");
@@ -673,7 +688,9 @@
       return false;
     }
 
+    // Restituisce sia la lista dei morti sia gli eventi a catena (crepacuore / cacciatore) per la voce del narratore
     function applyCascadingDeaths(state, initialDeadSet) {
+      const chainEvents = []; // [{ type: "heartbreak"|"hunter", from, to }]
       let changed = true;
       while (changed) {
         changed = false;
@@ -685,6 +702,7 @@
             if (state.players[target]?.alive) {
               state.players[target].alive = false;
               initialDeadSet.add(target);
+              chainEvents.push({ type: "hunter", from: name, to: target });
               changed = true;
             }
           }
@@ -694,15 +712,26 @@
           if (initialDeadSet.has(l1) && state.players[l2]?.alive) {
             state.players[l2].alive = false;
             initialDeadSet.add(l2);
+            chainEvents.push({ type: "heartbreak", from: l1, to: l2 });
             changed = true;
           } else if (initialDeadSet.has(l2) && state.players[l1]?.alive) {
             state.players[l1].alive = false;
             initialDeadSet.add(l1);
+            chainEvents.push({ type: "heartbreak", from: l2, to: l1 });
             changed = true;
           }
         }
       }
-      return [...initialDeadSet];
+      return { deadList: [...initialDeadSet], chainEvents };
+    }
+
+    function formatAliveAnnouncement(state) {
+      const alive = getActiveNames(state).filter(n => state.players[n]?.alive);
+      if (alive.length === 0) return "";
+      const listStr = alive.length > 1
+        ? alive.slice(0, -1).join(", ") + " e " + alive[alive.length - 1]
+        : alive[0];
+      return `Restano ancora in vita: ${listStr}.`;
     }
 
     async function saveGameState(nextState) {
@@ -804,7 +833,6 @@
           next.players[angelName].lastProtected = protectedName;
         }
 
-        // Wolf kill (consenso unanime, altrimenti maggioranza/sorteggio allo scadere)
         const wolfVoteValues = Object.values(actions.wolfVotes || {}).filter(Boolean);
         let wolfTarget = null;
         if (wolfVoteValues.length > 0) {
@@ -815,7 +843,6 @@
           wolfTarget = topTargets[Math.floor(Math.random() * topTargets.length)];
         }
 
-        // Pozione curativa della Strega
         const savedByWitch = Boolean(actions.witchSave && !next.witchHealUsed && wolfTarget);
         if (savedByWitch) {
           next.witchHealUsed = true;
@@ -850,30 +877,50 @@
           }
         }
 
-        const deadList = applyCascadingDeaths(next, newlyDead);
+        const { deadList, chainEvents } = applyCascadingDeaths(next, newlyDead);
 
         if (deadList.length === 0) {
           announcements.push("Nessuno è morto stanotte.");
           speechParts.push(pickLine("dawnNoDeath"));
         } else if (deadList.length === 1) {
           announcements.push(`Stanotte è stato trovato senza vita: ${deadList[0]}.`);
-          speechParts.push(pickLine("dawnOneDeath", { names: deadList[0] }));
+          const key = next.nightNumber === 1 ? "dawnFirstNightDeath" : "dawnOneDeath";
+          speechParts.push(pickLine(key, { names: deadList[0] }));
         } else {
           const namesStr = shuffle(deadList).join(", ");
           announcements.push(`Stanotte sono stati trovati senza vita: ${namesStr}.`);
           speechParts.push(pickLine("dawnMultiDeath", { names: namesStr }));
         }
 
+        // Narra le eventuali morti concatenate (amanti / cacciatore)
+        chainEvents.forEach(ev => {
+          if (ev.type === "heartbreak") {
+            const line = pickLine("heartbreakDeath", { from: ev.from, to: ev.to });
+            announcements.push(line);
+            speechParts.push(line);
+          } else if (ev.type === "hunter") {
+            const line = pickLine("hunterEchoDeath", { to: ev.to });
+            announcements.push(line);
+            speechParts.push(line);
+          }
+        });
+
         if (newWolfAlert) {
           announcements.push("Attenzione: c'è un nuovo lupo in città!");
           speechParts.push(pickLine("newWolf"));
+        }
+
+        const victory = checkVictoryCondition(next);
+        if (!victory) {
+          const aliveMsg = formatAliveAnnouncement(next);
+          if (aliveMsg) speechParts.push(aliveMsg);
         }
 
         const fullAnnouncement = announcements.join(" ");
         addLog(next, `GIORNO ${next.nightNumber}: ${fullAnnouncement}`, speechParts.join(" "), "day");
         next.announcement = fullAnnouncement;
 
-        if (checkVictoryCondition(next)) {
+        if (victory) {
           await saveGameState(next);
           return;
         }
@@ -894,17 +941,22 @@
       next.players[victimName].alive = false;
       next.lastLynched = victimName;
 
-      const deadList = applyCascadingDeaths(next, newlyDead);
-      const extras = deadList.filter(n => n !== victimName);
+      const { chainEvents } = applyCascadingDeaths(next, newlyDead);
 
       let msg = `Il villaggio ha condannato al rogo: ${victimName}.`;
       let speech = pickLine("lynch", { name: victimName });
 
-      if (extras.length > 0) {
-        const extraStr = extras.join(", ");
-        msg += ` Poco dopo, anche ${extraStr} viene trovato senza vita.`;
-        speech += " " + pickLine("lynchExtras", { extras: extraStr });
-      }
+      chainEvents.forEach(ev => {
+        if (ev.type === "heartbreak") {
+          const line = pickLine("heartbreakDeath", { from: ev.from, to: ev.to });
+          msg += ` ${line}`;
+          speech += ` ${line}`;
+        } else if (ev.type === "hunter") {
+          const line = pickLine("hunterEchoDeath", { to: ev.to });
+          msg += ` ${line}`;
+          speech += ` ${line}`;
+        }
+      });
 
       addLog(next, msg, speech, "danger");
       next.announcement = msg;
@@ -1018,6 +1070,7 @@
       if (el) el.textContent = formatTime(remaining);
 
       if (myRoleMode === "screen") {
+        // Sussurro notturno a metà notte
         if (
           gameState.phase === "NIGHT" &&
           remaining <= 30000 &&
@@ -1026,6 +1079,20 @@
         ) {
           midNightWhisperedForNight = gameState.nightNumber;
           speakText(pickLine("midNightWhisper"));
+        }
+
+        // Sproni del narratore durante i 5 minuti di giorno (a 3:30 e a 1:30 dalla fine)
+        if (gameState.phase === "DAY") {
+          const dayKey = gameState.dayNumber;
+          if (!dayPromptStepForDay[dayKey]) dayPromptStepForDay[dayKey] = 0;
+
+          if (remaining <= 210000 && remaining > 205000 && dayPromptStepForDay[dayKey] < 1) {
+            dayPromptStepForDay[dayKey] = 1;
+            speakText(pickLine("dayPrompt"));
+          } else if (remaining <= 90000 && remaining > 85000 && dayPromptStepForDay[dayKey] < 2) {
+            dayPromptStepForDay[dayKey] = 2;
+            speakText(pickLine("dayPrompt"));
+          }
         }
 
         if (remaining <= 0 && !isBusyUpdating) {
@@ -1737,7 +1804,6 @@
         }
       };
 
-      // Wolf vote with live visibility for partners
       document.querySelectorAll("[data-wolf-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
@@ -1748,7 +1814,6 @@
         };
       });
 
-      // Witch healing potion actions
       const witchSaveBtn = $("btn-witch-save");
       if (witchSaveBtn) witchSaveBtn.onclick = async () => {
         const next = structuredClone(gameState);
