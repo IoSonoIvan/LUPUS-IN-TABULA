@@ -839,7 +839,6 @@
           next.players[angelName].lastProtected = protectedName;
         }
 
-        // Usa lockedWolfTarget se già fissato allo scadere dei 15s, altrimenti calcola dai voti
         let wolfTarget = null;
         if (actions.lockedWolfTarget && actions.lockedWolfTarget !== "__NONE__") {
           wolfTarget = actions.lockedWolfTarget;
@@ -854,7 +853,6 @@
           }
         }
 
-        // La Strega imposta già witchHealUsed = true al clic; qui controlliamo actions.witchSave
         const savedByWitch = Boolean(actions.witchSave && wolfTarget);
 
         if (wolfTarget && next.players[wolfTarget]?.alive) {
@@ -996,15 +994,21 @@
       try {
         const next = structuredClone(currentState);
         const counts = {};
+        let abstainCount = 0;
         Object.values(next.dayVotes || {}).forEach(target => {
-          if (target && next.players[target]?.alive) {
+          if (target === "__ABSTAIN__") {
+            abstainCount++;
+          } else if (target && next.players[target]?.alive) {
             counts[target] = (counts[target] || 0) + 1;
           }
         });
 
         const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-        if (entries.length === 0) {
-          addLog(next, "Nessun voto espresso. Nessuno viene linciato oggi.", "Nessuno ha votato. Oggi il rogo resta spento.", "info");
+        if (entries.length === 0 || (next.dayNumber === 1 && abstainCount >= entries[0][1])) {
+          const msg = entries.length === 0
+            ? "Nessun voto espresso. Nessuno viene linciato oggi."
+            : "La maggioranza ha scelto di astenersi. Oggi il rogo resta spento e nessuno muore!";
+          addLog(next, msg, msg, "info");
           if (checkVictoryCondition(next)) {
             await saveGameState(next);
             return;
@@ -1082,6 +1086,11 @@
       if (wolfTimerEl && gameState.nightActions?.wolfEndsAt) {
         const wolfRem = Math.max(0, Math.ceil((gameState.nightActions.wolfEndsAt - Date.now()) / 1000));
         wolfTimerEl.textContent = `${wolfRem}s`;
+      }
+      const wolfTimerInlineEl = document.getElementById("wolf-timer-inline");
+      if (wolfTimerInlineEl && gameState.nightActions?.wolfEndsAt) {
+        const wolfRem = Math.max(0, Math.ceil((gameState.nightActions.wolfEndsAt - Date.now()) / 1000));
+        wolfTimerInlineEl.textContent = `${wolfRem}s`;
       }
 
       if (myRoleMode === "screen") {
@@ -1342,7 +1351,6 @@
           const lockedTarget = na.lockedWolfTarget;
 
           if (alreadyUsed) {
-            // Dopo aver usato la pozione diventa un personaggio passivo per sempre
             actionHtml = `
               <h3 class="font-gothic text-lg text-[#e2c799] mb-1">🌙 Notte silenziosa</h3>
               <p class="text-xs text-amber-200/90 mb-3">Hai già usato la tua pozione. Fingi di cliccare sullo schermo per non dare nell'occhio!</p>
@@ -1549,6 +1557,15 @@
                 </button>
               `).join("")}
             </div>
+            ${state.dayNumber === 1 ? `
+              <button
+                data-day-vote="__ABSTAIN__"
+                class="w-full mt-3 py-3 px-3 rounded-xl text-sm font-semibold border transition-all flex items-center justify-between
+                  ${myVote === "__ABSTAIN__" ? "bg-slate-700 border-amber-200/70 text-amber-100" : "btn-ghost"}">
+                <span>${myVote === "__ABSTAIN__" ? "✅ " : "🏳️ "}Astieniti (nessun rogo oggi)</span>
+                <span class="text-xs px-1.5 py-0.5 rounded bg-black/40">${voteCounts["__ABSTAIN__"] || 0}</span>
+              </button>
+            ` : ""}
           </div>
         `;
       } else if (state.phase === "RUNOFF") {
@@ -1605,6 +1622,7 @@
             </div>
           </div>
           ${partnerName ? `<div class="mt-2.5 px-3 py-1.5 rounded-lg bg-rose-950/60 border border-rose-400/30 text-xs text-rose-200">❤️ Sei innamorato/a di: <strong>${partnerName}</strong></div>` : ""}
+          ${p.role === "lupo" && wolfPartners.length ? `<div class="mt-2.5 px-3 py-1.5 rounded-lg bg-red-950/70 border border-red-500/40 text-xs text-red-200">🐺 Il tuo complice lupo è: <strong>${wolfPartners.join(", ")}</strong></div>` : ""}
         </div>
       ` : "";
 
@@ -2001,7 +2019,7 @@
           const next = structuredClone(gameState);
           next.dayVotes[myPlayerName] = btn.dataset.dayVote;
           await saveGameState(next);
-          showToast(`Hai votato ${btn.dataset.dayVote}`);
+          showToast(btn.dataset.dayVote === "__ABSTAIN__" ? "Hai scelto di astenerti" : `Hai votato ${btn.dataset.dayVote}`);
         };
       });
 
