@@ -176,7 +176,7 @@
         icon: "🕯️",
         color: "text-teal-300",
         badge: "bg-teal-950/70 border-teal-400/40 text-teal-200",
-        desc: "Dalla Notte 2 in poi, scopri se l'ultimo giocatore eliminato al rogo il giorno precedente era un LUPO o NON LUPO."
+        desc: "Dalla Notte 2 in poi, scegli ogni notte un giocatore morto per scoprire immediatamente se era un LUPO o NON LUPO."
       },
       mitomane: {
         name: "Mitomane",
@@ -557,6 +557,7 @@
         lockedWolfTarget: null,
         wolfEndsAt: Date.now() + WOLF_DURATION_SEC * 1000,
         seerTarget: null,
+        mediumTarget: null,
         angelTarget: null,
         cupidTargets: [],
         mitomaneTarget: null,
@@ -582,7 +583,7 @@
           lastProtected: null,
           hunterTarget: null,
           seerHistory: [],
-          mediumResult: null,
+          mediumHistory: [],
           copiedRole: null
         };
       });
@@ -765,7 +766,7 @@
         next.players[name].lastProtected = null;
         next.players[name].hunterTarget = null;
         next.players[name].seerHistory = [];
-        next.players[name].mediumResult = null;
+        next.players[name].mediumHistory = [];
         next.players[name].copiedRole = null;
         if (r === "amante") lovers.push(name);
       });
@@ -869,18 +870,6 @@
           if (targetRole === "criceto" && next.players[actions.seerTarget].alive) {
             next.players[actions.seerTarget].alive = false;
             newlyDead.add(actions.seerTarget);
-          }
-        }
-
-        if (next.nightNumber >= 2 && next.lastLynched) {
-          const mediumName = activeNames.find(n => next.players[n].role === "medium" && next.players[n].alive);
-          if (mediumName) {
-            const lynchedRole = next.players[next.lastLynched]?.role;
-            next.players[mediumName].mediumResult = {
-              night: next.nightNumber,
-              target: next.lastLynched,
-              isWolf: lynchedRole === "lupo"
-            };
           }
         }
 
@@ -1536,6 +1525,20 @@
               </div>
             `;
           }
+        } else {
+          actionHtml = `
+            <h3 class="font-gothic text-lg text-[#e2c799] mb-1">🌙 Notte silenziosa</h3>
+            <p class="text-xs text-amber-200/90 mb-3">Fingi di cliccare sullo schermo per non dare nell'occhio!</p>
+            <div class="grid grid-cols-2 gap-2">
+              ${aliveNames.filter(n => n !== myPlayerName).map(n => `
+                <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
+                  ${fakeActionClicked === n ? "✓ " : ""}${n}
+                </button>
+              `).join("")}
+            </div>
+            ${fakeActionClicked ? `<p class="text-xs text-slate-400 mt-2">Azione simulata registrata.</p>` : ""}
+          `;
+        }
 
         bodyHtml = `
           <div class="gothic-card rounded-2xl p-5 mb-4">
@@ -1971,7 +1974,26 @@
         };
       });
 
-     document.querySelectorAll("[data-medium-target]").forEach(btn => {
+      document.querySelectorAll("[data-seer-target]").forEach(btn => {
+        btn.onclick = async () => {
+          const target = btn.dataset.seerTarget;
+          const next = structuredClone(gameState);
+          const already = (next.players[myPlayerName].seerHistory || []).some(h => h.night === next.nightNumber);
+          if (already || next.nightActions.seerTarget) return;
+
+          const targetRole = next.players[target]?.role;
+          const isWolf = targetRole === "lupo";
+          next.nightActions.seerTarget = target;
+          next.players[myPlayerName].seerHistory = [
+            { night: next.nightNumber, target, isWolf },
+            ...(next.players[myPlayerName].seerHistory || [])
+          ];
+          await saveGameState(next);
+          showToast(isWolf ? `${target} È UN LUPO!` : `${target} NON è un Lupo.`);
+        };
+      });
+
+      document.querySelectorAll("[data-medium-target]").forEach(btn => {
         btn.onclick = async () => {
           const target = btn.dataset.mediumTarget;
           const next = structuredClone(gameState);
