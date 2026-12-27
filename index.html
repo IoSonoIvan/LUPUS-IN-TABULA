@@ -120,7 +120,7 @@
         icon: "🐺",
         color: "text-red-400",
         badge: "bg-red-950/70 border-red-500/40 text-red-200",
-        desc: "Conosci i tuoi compagni lupi e vedete in diretta le scelte dell'altro. Accordatevi su un'unica vittima da sbranare ogni notte."
+        desc: "Conosci i tuoi compagni lupi e vedete in diretta le scelte dell'altro. Avete 15 secondi per accordarvi su un'unica vittima."
       },
       veggente: {
         name: "Veggente",
@@ -144,7 +144,7 @@
         icon: "🧙‍♀️",
         color: "text-emerald-300",
         badge: "bg-emerald-950/70 border-emerald-400/40 text-emerald-200",
-        desc: "Hai UNA sola pozione curativa per tutta la partita. Di notte, appena i Lupi scelgono la vittima, scopri il suo nome e puoi decidere se salvarla."
+        desc: "Hai UNA sola pozione curativa per tutta la partita. Di notte, dopo la scelta dei Lupi (max 15s), scopri il loro bersaglio e puoi decidere se salvarlo."
       },
       cacciatore: {
         name: "Cacciatore",
@@ -308,6 +308,7 @@
     }
 
     const NIGHT_DURATION_SEC = 60;
+    const WOLF_DURATION_SEC = 15;
     const DAY_DURATION_SEC = 300;
     const RUNOFF_DURATION_SEC = 30;
 
@@ -550,6 +551,20 @@
       return DEFAULT_NAMES_8;
     }
 
+    function createEmptyNightActions() {
+      return {
+        wolfVotes: {},
+        lockedWolfTarget: null,
+        wolfEndsAt: Date.now() + WOLF_DURATION_SEC * 1000,
+        seerTarget: null,
+        angelTarget: null,
+        cupidTargets: [],
+        mitomaneTarget: null,
+        hunterTarget: null,
+        witchSave: false
+      };
+    }
+
     function createInitialGameState(playerCount = 8, customRoster = null) {
       const activeRoster = Array.isArray(customRoster) && customRoster.length === playerCount
         ? customRoster
@@ -585,15 +600,7 @@
         mitomaneDone: false,
         witchHealUsed: false,
         lastLynched: null,
-        nightActions: {
-          wolfVotes: {},
-          seerTarget: null,
-          angelTarget: null,
-          cupidTargets: [],
-          mitomaneTarget: null,
-          hunterTarget: null,
-          witchSave: false
-        },
+        nightActions: createEmptyNightActions(),
         dayVotes: {},
         runoffCandidates: [],
         runoffVotes: {},
@@ -688,9 +695,8 @@
       return false;
     }
 
-    // Restituisce sia la lista dei morti sia gli eventi a catena (crepacuore / cacciatore) per la voce del narratore
     function applyCascadingDeaths(state, initialDeadSet) {
-      const chainEvents = []; // [{ type: "heartbreak"|"hunter", from, to }]
+      const chainEvents = [];
       let changed = true;
       while (changed) {
         changed = false;
@@ -773,7 +779,7 @@
       next.dayNumber = 0;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null, witchSave: false };
+      next.nightActions = createEmptyNightActions();
       next.dayVotes = {};
       next.runoffCandidates = [];
       next.runoffVotes = {};
@@ -781,7 +787,7 @@
       next.announcement = "È calata la prima notte sul villaggio...";
       next.logs = [];
       const speech = pickLine("nightStartFirst");
-      addLog(next, `NOTTE 1: Tutti chiudono gli occhi. I ruoli attivi hanno ${NIGHT_DURATION_SEC} secondi.`, speech, "night");
+      addLog(next, `NOTTE 1: Tutti chiudono gli occhi. I ruoli attivi hanno ${NIGHT_DURATION_SEC} secondi (Lupi: max ${WOLF_DURATION_SEC}s).`, speech, "night");
 
       await saveGameState(next);
     }
@@ -833,20 +839,23 @@
           next.players[angelName].lastProtected = protectedName;
         }
 
-        const wolfVoteValues = Object.values(actions.wolfVotes || {}).filter(Boolean);
+        // Usa lockedWolfTarget se già fissato allo scadere dei 15s, altrimenti calcola dai voti
         let wolfTarget = null;
-        if (wolfVoteValues.length > 0) {
-          const counts = {};
-          wolfVoteValues.forEach(t => { counts[t] = (counts[t] || 0) + 1; });
-          const maxV = Math.max(...Object.values(counts));
-          const topTargets = Object.keys(counts).filter(k => counts[k] === maxV);
-          wolfTarget = topTargets[Math.floor(Math.random() * topTargets.length)];
+        if (actions.lockedWolfTarget && actions.lockedWolfTarget !== "__NONE__") {
+          wolfTarget = actions.lockedWolfTarget;
+        } else if (actions.lockedWolfTarget !== "__NONE__") {
+          const wolfVoteValues = Object.values(actions.wolfVotes || {}).filter(Boolean);
+          if (wolfVoteValues.length > 0) {
+            const counts = {};
+            wolfVoteValues.forEach(t => { counts[t] = (counts[t] || 0) + 1; });
+            const maxV = Math.max(...Object.values(counts));
+            const topTargets = Object.keys(counts).filter(k => counts[k] === maxV);
+            wolfTarget = topTargets[Math.floor(Math.random() * topTargets.length)];
+          }
         }
 
-        const savedByWitch = Boolean(actions.witchSave && !next.witchHealUsed && wolfTarget);
-        if (savedByWitch) {
-          next.witchHealUsed = true;
-        }
+        // La Strega imposta già witchHealUsed = true al clic; qui controlliamo actions.witchSave
+        const savedByWitch = Boolean(actions.witchSave && wolfTarget);
 
         if (wolfTarget && next.players[wolfTarget]?.alive) {
           const isProtected = wolfTarget === protectedName;
@@ -892,7 +901,6 @@
           speechParts.push(pickLine("dawnMultiDeath", { names: namesStr }));
         }
 
-        // Narra le eventuali morti concatenate (amanti / cacciatore)
         chainEvents.forEach(ev => {
           if (ev.type === "heartbreak") {
             const line = pickLine("heartbreakDeath", { from: ev.from, to: ev.to });
@@ -929,7 +937,7 @@
         next.phase = "DAY";
         next.phaseEndsAt = Date.now() + DAY_DURATION_SEC * 1000;
         next.dayVotes = {};
-        next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null, witchSave: false };
+        next.nightActions = createEmptyNightActions();
         await saveGameState(next);
       } finally {
         isBusyUpdating = false;
@@ -969,7 +977,7 @@
       next.nightNumber = next.dayNumber + 1;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null, witchSave: false };
+      next.nightActions = createEmptyNightActions();
       next.dayVotes = {};
       next.runoffCandidates = [];
       next.runoffVotes = {};
@@ -1004,6 +1012,7 @@
           next.nightNumber = next.dayNumber + 1;
           next.phase = "NIGHT";
           next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
+          next.nightActions = createEmptyNightActions();
           next.dayVotes = {};
           addLog(next, `NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`, pickLine("nightStart", { n: next.nightNumber }), "night");
           await saveGameState(next);
@@ -1069,7 +1078,44 @@
       const el = document.getElementById("live-timer");
       if (el) el.textContent = formatTime(remaining);
 
+      const wolfTimerEl = document.getElementById("wolf-timer");
+      if (wolfTimerEl && gameState.nightActions?.wolfEndsAt) {
+        const wolfRem = Math.max(0, Math.ceil((gameState.nightActions.wolfEndsAt - Date.now()) / 1000));
+        wolfTimerEl.textContent = `${wolfRem}s`;
+      }
+
       if (myRoleMode === "screen") {
+        // Timer massimo 15s per i Lupi: blocca la scelta e la sblocca alla Strega
+        if (gameState.phase === "NIGHT" && !isBusyUpdating) {
+          const na = gameState.nightActions || {};
+          if (!na.lockedWolfTarget && na.wolfEndsAt) {
+            const consensus = getWolfConsensusTarget(gameState);
+            const wolfTimeUp = Date.now() >= na.wolfEndsAt;
+            if (consensus.unanimous || wolfTimeUp) {
+              isBusyUpdating = true;
+              const votes = Object.values(na.wolfVotes || {}).filter(Boolean);
+              let picked = consensus.target || null;
+              if (!picked && votes.length > 0) {
+                picked = votes[Math.floor(Math.random() * votes.length)];
+              }
+              const next = structuredClone(gameState);
+              next.nightActions.lockedWolfTarget = picked || "__NONE__";
+              saveGameState(next).finally(() => { isBusyUpdating = false; });
+              return;
+            }
+          }
+        }
+
+        // Chiusura automatica ballottaggio non appena tutti i vivi hanno votato
+        if (gameState.phase === "RUNOFF" && !isBusyUpdating) {
+          const aliveNames = getActiveNames(gameState).filter(n => gameState.players[n]?.alive);
+          const allRunoffVoted = aliveNames.length > 0 && aliveNames.every(n => Boolean(gameState.runoffVotes?.[n]));
+          if (allRunoffVoted) {
+            resolveRunoff(gameState);
+            return;
+          }
+        }
+
         // Sussurro notturno a metà notte
         if (
           gameState.phase === "NIGHT" &&
@@ -1094,13 +1140,7 @@
             speakText(pickLine("dayPrompt"));
           }
         }
-        if (gameState.phase === "RUNOFF" && !isBusyUpdating) {
-          const aliveNames = getActiveNames(gameState).filter(n => gameState.players[n]?.alive);
-          const allRunoffVoted = aliveNames.length > 0 && aliveNames.every(n => Boolean(gameState.runoffVotes?.[n]));
-          if (allRunoffVoted) {
-            resolveRunoff(gameState);
-          }
-        }
+
         if (remaining <= 0 && !isBusyUpdating) {
           if (gameState.phase === "NIGHT") resolveNight(gameState);
           else if (gameState.phase === "DAY") resolveDayVotes(gameState);
@@ -1253,44 +1293,82 @@
 
         if (p.role === "lupo") {
           const consensus = getWolfConsensusTarget(state);
+          const lockedTarget = na.lockedWolfTarget;
           const myVote = na.wolfVotes?.[myPlayerName];
           const targets = aliveNames.filter(n => state.players[n].role !== "lupo");
-          actionHtml = `
-            <h3 class="font-gothic text-lg text-red-400 mb-1">🐺 Scegli la vittima</h3>
-            ${wolfPartners.length ? `<p class="text-xs text-red-200/80 mb-2">Compagni lupi vivi: <strong>${wolfPartners.join(", ")}</strong></p>` : ""}
-            <div class="mb-3 p-2.5 rounded-xl border text-xs ${consensus.unanimous ? "bg-emerald-950/60 border-emerald-400/50 text-emerald-200" : "bg-amber-950/50 border-amber-400/40 text-amber-200"}">
-              ${consensus.unanimous
-                ? `✅ Accordo raggiunto su <strong>${consensus.target}</strong>!`
-                : `⏳ Votate la stessa vittima per confermare l'attacco (potete cambiare voto finché dura la notte).`
-              }
-            </div>
-            <div class="grid grid-cols-1 gap-2">
-              ${targets.map(n => {
-                const votersForThis = Object.entries(na.wolfVotes || {})
-                  .filter(([w, t]) => t === n && state.players[w]?.alive)
-                  .map(([w]) => w);
-                return `
-                  <button data-wolf-vote="${n}" class="py-3 px-3 rounded-xl text-sm font-semibold border transition-all flex items-center justify-between
-                    ${myVote === n ? "bg-red-800 border-red-300 text-white" : votersForThis.length ? "bg-red-950/50 border-red-500/40 text-red-100" : "btn-ghost"}">
-                    <span>${myVote === n ? "🩸 " : ""}${n}</span>
-                    ${votersForThis.length
-                      ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-black/50 text-red-200">${votersForThis.join(", ")}</span>`
-                      : `<span class="text-[11px] text-slate-500">—</span>`
-                    }
-                  </button>
-                `;
-              }).join("")}
-            </div>
-          `;
+          const wolfRem = na.wolfEndsAt ? Math.max(0, Math.ceil((na.wolfEndsAt - Date.now()) / 1000)) : 0;
+
+          if (lockedTarget) {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-red-400 mb-2">🐺 Scelta confermata</h3>
+              <div class="p-3 rounded-xl bg-red-950/60 border border-red-400/50 text-center text-sm text-red-100 mb-3">
+                ${lockedTarget === "__NONE__"
+                  ? "Tempo scaduto: nessuna vittima selezionata stanotte."
+                  : `Bersaglio bloccato per stanotte: <strong>${lockedTarget}</strong>`}
+              </div>
+              <p class="text-xs text-slate-400 text-center">Attendi la fine della notte fingendo di osservare lo schermo.</p>
+            `;
+          } else {
+            actionHtml = `
+              <div class="flex items-center justify-between mb-1">
+                <h3 class="font-gothic text-lg text-red-400">🐺 Scegli la vittima</h3>
+                <span id="wolf-timer" class="text-xs font-bold px-2 py-0.5 rounded bg-red-950/80 border border-red-400/40 text-red-200">${wolfRem}s</span>
+              </div>
+              ${wolfPartners.length ? `<p class="text-xs text-red-200/80 mb-2">Compagni lupi vivi: <strong>${wolfPartners.join(", ")}</strong></p>` : ""}
+              <div class="mb-3 p-2.5 rounded-xl border text-xs ${consensus.unanimous ? "bg-emerald-950/60 border-emerald-400/50 text-emerald-200" : "bg-amber-950/50 border-amber-400/40 text-amber-200"}">
+                ⏳ Votate la stessa vittima entro <strong id="wolf-timer-inline">${wolfRem}s</strong> per confermare l'attacco.
+              </div>
+              <div class="grid grid-cols-1 gap-2">
+                ${targets.map(n => {
+                  const votersForThis = Object.entries(na.wolfVotes || {})
+                    .filter(([w, t]) => t === n && state.players[w]?.alive)
+                    .map(([w]) => w);
+                  return `
+                    <button data-wolf-vote="${n}" class="py-3 px-3 rounded-xl text-sm font-semibold border transition-all flex items-center justify-between
+                      ${myVote === n ? "bg-red-800 border-red-300 text-white" : votersForThis.length ? "bg-red-950/50 border-red-500/40 text-red-100" : "btn-ghost"}">
+                      <span>${myVote === n ? "🩸 " : ""}${n}</span>
+                      ${votersForThis.length
+                        ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-black/50 text-red-200">${votersForThis.join(", ")}</span>`
+                        : `<span class="text-[11px] text-slate-500">—</span>`
+                      }
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            `;
+          }
         } else if (p.role === "strega") {
-          const consensus = getWolfConsensusTarget(state);
           const alreadyUsed = Boolean(state.witchHealUsed);
-          const savedThisNight = Boolean(na.witchSave);
+          const lockedTarget = na.lockedWolfTarget;
 
           if (alreadyUsed) {
+            // Dopo aver usato la pozione diventa un personaggio passivo per sempre
             actionHtml = `
-              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Pozione già usata</h3>
-              <p class="text-xs text-slate-300 mb-3">Hai già usato la tua unica pozione curativa in questa partita. Fingi di cliccare sullo schermo per non dare nell'occhio.</p>
+              <h3 class="font-gothic text-lg text-[#e2c799] mb-1">🌙 Notte silenziosa</h3>
+              <p class="text-xs text-amber-200/90 mb-3">Hai già usato la tua pozione. Fingi di cliccare sullo schermo per non dare nell'occhio!</p>
+              <div class="grid grid-cols-2 gap-2">
+                ${aliveNames.filter(n => n !== myPlayerName).map(n => `
+                  <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
+                    ${fakeActionClicked === n ? "✓ " : ""}${n}
+                  </button>
+                `).join("")}
+              </div>
+              ${fakeActionClicked ? `<p class="text-xs text-slate-400 mt-2">Azione simulata registrata.</p>` : ""}
+            `;
+          } else if (!lockedTarget) {
+            const wolfSec = na.wolfEndsAt ? Math.max(0, Math.ceil((na.wolfEndsAt - Date.now()) / 1000)) : 15;
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Pozione della Strega</h3>
+              <div class="p-4 rounded-xl bg-slate-900/80 border border-amber-200/30 text-center mb-3">
+                <div class="text-2xl mb-1 animate-pulse">⏳</div>
+                <p class="text-sm text-amber-100 font-medium">In attesa della scelta dei Lupi...</p>
+                <p class="text-xs text-slate-400 mt-1">Tempo massimo per i Lupi: <strong id="wolf-timer">${wolfSec}s</strong></p>
+              </div>
+            `;
+          } else if (lockedTarget === "__NONE__") {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Nessuna vittima scelta</h3>
+              <p class="text-xs text-slate-300 mb-3">I Lupi non hanno scelto nessuno stanotte. Fingi di cliccare sullo schermo per non dare nell'occhio!</p>
               <div class="grid grid-cols-2 gap-2">
                 ${aliveNames.filter(n => n !== myPlayerName).map(n => `
                   <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
@@ -1299,31 +1377,19 @@
                 `).join("")}
               </div>
             `;
-          } else if (!consensus.unanimous) {
-            actionHtml = `
-              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Pozione della Strega</h3>
-              <div class="p-4 rounded-xl bg-slate-900/80 border border-amber-200/30 text-center mb-3">
-                <div class="text-2xl mb-1 animate-pulse">⏳</div>
-                <p class="text-sm text-amber-100 font-medium">In attesa che i Lupi scelgano la vittima...</p>
-                <p class="text-xs text-slate-400 mt-1">Appena i Lupi troveranno l'accordo, qui comparirà il nome del bersaglio.</p>
-              </div>
-            `;
           } else {
             actionHtml = `
-              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Vittima dei Lupi individuata!</h3>
+              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Vuoi usare la pozione?</h3>
               <div class="p-3 rounded-xl bg-red-950/60 border border-red-400/50 text-center mb-4">
                 <div class="text-xs text-red-200 uppercase tracking-wider mb-1">Stanotte i Lupi vogliono colpire:</div>
-                <div class="font-gothic text-2xl text-white">${consensus.target}</div>
+                <div class="font-gothic text-2xl text-white">${lockedTarget}</div>
               </div>
-              <p class="text-xs text-slate-300 mb-3 text-center">Vuoi usare la tua <strong>unica pozione curativa</strong> per salvare ${consensus.target}?</p>
               <div class="grid grid-cols-1 gap-2.5">
-                <button id="btn-witch-save" class="py-3.5 rounded-xl text-sm font-bold border transition-all
-                  ${savedThisNight ? "bg-emerald-700 border-emerald-300 text-white" : "btn-parchment"}">
-                  ${savedThisNight ? `✅ Pozione assegnata a ${consensus.target}` : `🧪 Sì, salva ${consensus.target}`}
+                <button id="btn-witch-save" class="py-3.5 rounded-xl text-sm font-bold btn-parchment">
+                  🧪 Sì, salva ${lockedTarget} (unica pozione)
                 </button>
-                <button id="btn-witch-skip" class="py-2.5 rounded-xl text-xs border transition-all
-                  ${!savedThisNight ? "bg-slate-800 border-slate-600 text-slate-200" : "btn-ghost"}">
-                  No, conserva la pozione per un'altra notte
+                <button id="btn-witch-skip" class="py-2.5 rounded-xl text-xs btn-ghost">
+                  No, conserva la pozione
                 </button>
               </div>
             `;
@@ -1831,6 +1897,7 @@
       document.querySelectorAll("[data-wolf-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
+          if (next.nightActions.lockedWolfTarget) return;
           if (!next.nightActions.wolfVotes) next.nightActions.wolfVotes = {};
           next.nightActions.wolfVotes[myPlayerName] = btn.dataset.wolfVote;
           await saveGameState(next);
@@ -1841,9 +1908,11 @@
       const witchSaveBtn = $("btn-witch-save");
       if (witchSaveBtn) witchSaveBtn.onclick = async () => {
         const next = structuredClone(gameState);
+        if (next.witchHealUsed) return;
+        next.witchHealUsed = true;
         next.nightActions.witchSave = true;
         await saveGameState(next);
-        showToast("Pozione curativa pronta!");
+        showToast("Pozione usata! Da ora non potrai più usarla.");
       };
       const witchSkipBtn = $("btn-witch-skip");
       if (witchSkipBtn) witchSkipBtn.onclick = async () => {
@@ -1936,7 +2005,7 @@
         };
       });
 
-     document.querySelectorAll("[data-runoff-vote]").forEach(btn => {
+      document.querySelectorAll("[data-runoff-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
           if (!next.runoffVotes) next.runoffVotes = {};
