@@ -111,6 +111,7 @@
     // --- CONSTANTS & DEFAULT ROSTER ---
     const DEFAULT_NAMES_8 = Array.from({ length: 8 }, (_, i) => `Giocatore ${i + 1}`);
     const DEFAULT_NAMES_9 = Array.from({ length: 9 }, (_, i) => `Giocatore ${i + 1}`);
+    const DEFAULT_NAMES_10 = Array.from({ length: 10 }, (_, i) => `Giocatore ${i + 1}`);
 
     const ROLE_META = {
       lupo: {
@@ -119,7 +120,7 @@
         icon: "🐺",
         color: "text-red-400",
         badge: "bg-red-950/70 border-red-500/40 text-red-200",
-        desc: "Conosci i tuoi compagni lupi. Ogni notte scegliete insieme una vittima da sbranare per conquistare il villaggio."
+        desc: "Conosci i tuoi compagni lupi e vedete in diretta le scelte dell'altro. Accordatevi su un'unica vittima da sbranare ogni notte."
       },
       veggente: {
         name: "Veggente",
@@ -136,6 +137,14 @@
         color: "text-sky-300",
         badge: "bg-sky-950/70 border-sky-400/40 text-sky-200",
         desc: "Ogni notte proteggi un giocatore vivo (non te stesso e mai lo stesso per due notti consecutive) dal morso dei lupi."
+      },
+      strega: {
+        name: "Strega",
+        team: "Villici",
+        icon: "🧙‍♀️",
+        color: "text-emerald-300",
+        badge: "bg-emerald-950/70 border-emerald-400/40 text-emerald-200",
+        desc: "Hai UNA sola pozione curativa per tutta la partita. Di notte, appena i Lupi scelgono la vittima, scopri il suo nome e puoi decidere se salvarla."
       },
       cacciatore: {
         name: "Cacciatore",
@@ -268,7 +277,9 @@
 
       const rolesList = state.playerCount === 8
         ? "due Lupi Mannari, il Veggente, l'Angelo Custode, il Cacciatore, due Amanti uniti dal destino, e il misterioso Criceto Mannaro."
-        : "due Lupi Mannari, il Veggente, l'Angelo Custode, il Cacciatore, il Medium, il Mitomane, Cupido, e il misterioso Criceto Mannaro.";
+        : state.playerCount === 9
+          ? "due Lupi Mannari, il Veggente, l'Angelo Custode, il Cacciatore, il Medium, il Mitomane, Cupido, e il misterioso Criceto Mannaro."
+          : "due Lupi Mannari, il Veggente, l'Angelo Custode, la Strega con la sua preziosa pozione curativa, il Cacciatore, il Medium, il Mitomane, Cupido, e il misterioso Criceto Mannaro.";
 
       return (
         `Buonasera... Sono felice di dare il benvenuto a ${namesFormatted}. ` +
@@ -502,7 +513,7 @@
         const utter = new SpeechSynthesisUtterance(cleanText);
         utter.lang = "it-IT";
         utter.pitch = options.pitch ?? 0.88;
-        utter.rate = options.rate ?? 0.88; // Prosodia calma e comprensibile
+        utter.rate = options.rate ?? 0.88;
 
         const voices = window.speechSynthesis.getVoices();
         const itVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith("it"));
@@ -517,10 +528,16 @@
       }
     }
 
+    function getDefaultRoster(count) {
+      if (count === 10) return DEFAULT_NAMES_10;
+      if (count === 9) return DEFAULT_NAMES_9;
+      return DEFAULT_NAMES_8;
+    }
+
     function createInitialGameState(playerCount = 8, customRoster = null) {
       const activeRoster = Array.isArray(customRoster) && customRoster.length === playerCount
         ? customRoster
-        : (playerCount === 9 ? DEFAULT_NAMES_9 : DEFAULT_NAMES_8);
+        : getDefaultRoster(playerCount);
 
       const players = {};
       activeRoster.forEach(name => {
@@ -550,6 +567,7 @@
         lovers: [],
         cupidDone: false,
         mitomaneDone: false,
+        witchHealUsed: false,
         lastLynched: null,
         nightActions: {
           wolfVotes: {},
@@ -557,7 +575,8 @@
           angelTarget: null,
           cupidTargets: [],
           mitomaneTarget: null,
-          hunterTarget: null
+          hunterTarget: null,
+          witchSave: false
         },
         dayVotes: {},
         runoffCandidates: [],
@@ -580,7 +599,21 @@
 
     function getActiveNames(state) {
       if (Array.isArray(state.roster) && state.roster.length > 0) return state.roster;
-      return state.players ? Object.keys(state.players) : (state.playerCount === 9 ? DEFAULT_NAMES_9 : DEFAULT_NAMES_8);
+      return state.players ? Object.keys(state.players) : getDefaultRoster(state.playerCount || 8);
+    }
+
+    // Calcola il consenso dei lupi vivi (se tutti i lupi vivi hanno votato la stessa persona)
+    function getWolfConsensusTarget(state) {
+      const activeNames = getActiveNames(state);
+      const aliveWolves = activeNames.filter(n => state.players[n]?.alive && state.players[n]?.role === "lupo");
+      if (aliveWolves.length === 0) return { target: null, unanimous: false, votes: {} };
+      const wolfVotes = state.nightActions?.wolfVotes || {};
+      const chosenTargets = aliveWolves.map(w => wolfVotes[w]).filter(Boolean);
+      const unique = [...new Set(chosenTargets)];
+      if (chosenTargets.length === aliveWolves.length && unique.length === 1) {
+        return { target: unique[0], unanimous: true, votes: wolfVotes };
+      }
+      return { target: null, unanimous: false, votes: wolfVotes };
     }
 
     function addLog(state, text, speech = null, type = "info") {
@@ -683,7 +716,9 @@
       const roster = getActiveNames(next);
       const rolesPool = next.playerCount === 8
         ? ["lupo", "lupo", "veggente", "angelo", "cacciatore", "amante", "amante", "criceto"]
-        : ["lupo", "lupo", "veggente", "angelo", "cacciatore", "medium", "mitomane", "criceto", "cupido"];
+        : next.playerCount === 9
+          ? ["lupo", "lupo", "veggente", "angelo", "cacciatore", "medium", "mitomane", "criceto", "cupido"]
+          : ["lupo", "lupo", "veggente", "angelo", "strega", "cacciatore", "medium", "mitomane", "criceto", "cupido"];
 
       const assigned = shuffle(rolesPool);
       const lovers = [];
@@ -703,12 +738,13 @@
       next.lovers = lovers;
       next.cupidDone = false;
       next.mitomaneDone = false;
+      next.witchHealUsed = false;
       next.lastLynched = null;
       next.nightNumber = 1;
       next.dayNumber = 0;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null };
+      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null, witchSave: false };
       next.dayVotes = {};
       next.runoffCandidates = [];
       next.runoffVotes = {};
@@ -768,6 +804,7 @@
           next.players[angelName].lastProtected = protectedName;
         }
 
+        // Wolf kill (consenso unanime, altrimenti maggioranza/sorteggio allo scadere)
         const wolfVoteValues = Object.values(actions.wolfVotes || {}).filter(Boolean);
         let wolfTarget = null;
         if (wolfVoteValues.length > 0) {
@@ -778,10 +815,16 @@
           wolfTarget = topTargets[Math.floor(Math.random() * topTargets.length)];
         }
 
+        // Pozione curativa della Strega
+        const savedByWitch = Boolean(actions.witchSave && !next.witchHealUsed && wolfTarget);
+        if (savedByWitch) {
+          next.witchHealUsed = true;
+        }
+
         if (wolfTarget && next.players[wolfTarget]?.alive) {
           const isProtected = wolfTarget === protectedName;
           const isCriceto = next.players[wolfTarget].role === "criceto";
-          if (!isProtected && !isCriceto) {
+          if (!isProtected && !isCriceto && !savedByWitch) {
             next.players[wolfTarget].alive = false;
             newlyDead.add(wolfTarget);
           }
@@ -839,7 +882,7 @@
         next.phase = "DAY";
         next.phaseEndsAt = Date.now() + DAY_DURATION_SEC * 1000;
         next.dayVotes = {};
-        next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null };
+        next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null, witchSave: false };
         await saveGameState(next);
       } finally {
         isBusyUpdating = false;
@@ -874,7 +917,7 @@
       next.nightNumber = next.dayNumber + 1;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
-      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null };
+      next.nightActions = { wolfVotes: {}, seerTarget: null, angelTarget: null, cupidTargets: [], mitomaneTarget: null, hunterTarget: null, witchSave: false };
       next.dayVotes = {};
       next.runoffCandidates = [];
       next.runoffVotes = {};
@@ -1030,6 +1073,9 @@
               <button id="mode-9" class="flex-1 sm:flex-none px-4 py-2 rounded-xl text-sm font-semibold transition-all ${state.playerCount === 9 ? "btn-parchment" : "btn-ghost"}">
                 9 Giocatori
               </button>
+              <button id="mode-10" class="flex-1 sm:flex-none px-4 py-2 rounded-xl text-sm font-semibold transition-all ${state.playerCount === 10 ? "btn-parchment" : "btn-ghost"}">
+                10 Giocatori
+              </button>
             </div>
           </div>
 
@@ -1061,7 +1107,7 @@
       const roleInfo = p.role ? ROLE_META[p.role] : null;
       const isLover = state.lovers?.includes(myPlayerName);
       const partnerName = isLover ? state.lovers.find(n => n !== myPlayerName) : null;
-      const wolfPartners = p.role === "lupo" ? roster.filter(n => n !== myPlayerName && state.players[n].role === "lupo") : [];
+      const wolfPartners = p.role === "lupo" ? roster.filter(n => n !== myPlayerName && state.players[n].role === "lupo" && state.players[n].alive) : [];
 
       let bodyHtml = "";
 
@@ -1133,20 +1179,82 @@
         const na = state.nightActions || {};
 
         if (p.role === "lupo") {
+          const consensus = getWolfConsensusTarget(state);
           const myVote = na.wolfVotes?.[myPlayerName];
           const targets = aliveNames.filter(n => state.players[n].role !== "lupo");
           actionHtml = `
             <h3 class="font-gothic text-lg text-red-400 mb-1">🐺 Scegli la vittima</h3>
-            ${wolfPartners.length ? `<p class="text-xs text-red-200/80 mb-3">Compagni lupi: <strong>${wolfPartners.join(", ")}</strong></p>` : ""}
-            <div class="grid grid-cols-2 gap-2.5">
-              ${targets.map(n => `
-                <button data-wolf-vote="${n}" class="py-3 px-2 rounded-xl text-sm font-semibold border transition-all
-                  ${myVote === n ? "bg-red-700 border-red-300 text-white" : "btn-ghost"}">
-                  ${myVote === n ? "🩸 " : ""}${n}
-                </button>
-              `).join("")}
+            ${wolfPartners.length ? `<p class="text-xs text-red-200/80 mb-2">Compagni lupi vivi: <strong>${wolfPartners.join(", ")}</strong></p>` : ""}
+            <div class="mb-3 p-2.5 rounded-xl border text-xs ${consensus.unanimous ? "bg-emerald-950/60 border-emerald-400/50 text-emerald-200" : "bg-amber-950/50 border-amber-400/40 text-amber-200"}">
+              ${consensus.unanimous
+                ? `✅ Accordo raggiunto su <strong>${consensus.target}</strong>!`
+                : `⏳ Votate la stessa vittima per confermare l'attacco (potete cambiare voto finché dura la notte).`
+              }
+            </div>
+            <div class="grid grid-cols-1 gap-2">
+              ${targets.map(n => {
+                const votersForThis = Object.entries(na.wolfVotes || {})
+                  .filter(([w, t]) => t === n && state.players[w]?.alive)
+                  .map(([w]) => w);
+                return `
+                  <button data-wolf-vote="${n}" class="py-3 px-3 rounded-xl text-sm font-semibold border transition-all flex items-center justify-between
+                    ${myVote === n ? "bg-red-800 border-red-300 text-white" : votersForThis.length ? "bg-red-950/50 border-red-500/40 text-red-100" : "btn-ghost"}">
+                    <span>${myVote === n ? "🩸 " : ""}${n}</span>
+                    ${votersForThis.length
+                      ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-black/50 text-red-200">${votersForThis.join(", ")}</span>`
+                      : `<span class="text-[11px] text-slate-500">—</span>`
+                    }
+                  </button>
+                `;
+              }).join("")}
             </div>
           `;
+        } else if (p.role === "strega") {
+          const consensus = getWolfConsensusTarget(state);
+          const alreadyUsed = Boolean(state.witchHealUsed);
+          const savedThisNight = Boolean(na.witchSave);
+
+          if (alreadyUsed) {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Pozione già usata</h3>
+              <p class="text-xs text-slate-300 mb-3">Hai già usato la tua unica pozione curativa in questa partita. Fingi di cliccare sullo schermo per non dare nell'occhio.</p>
+              <div class="grid grid-cols-2 gap-2">
+                ${aliveNames.filter(n => n !== myPlayerName).map(n => `
+                  <button data-fake-action="${n}" class="py-2.5 px-2 rounded-xl text-sm btn-ghost ${fakeActionClicked === n ? "border-amber-200/70 text-amber-100" : ""}">
+                    ${fakeActionClicked === n ? "✓ " : ""}${n}
+                  </button>
+                `).join("")}
+              </div>
+            `;
+          } else if (!consensus.unanimous) {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Pozione della Strega</h3>
+              <div class="p-4 rounded-xl bg-slate-900/80 border border-amber-200/30 text-center mb-3">
+                <div class="text-2xl mb-1 animate-pulse">⏳</div>
+                <p class="text-sm text-amber-100 font-medium">In attesa che i Lupi scelgano la vittima...</p>
+                <p class="text-xs text-slate-400 mt-1">Appena i Lupi troveranno l'accordo, qui comparirà il nome del bersaglio.</p>
+              </div>
+            `;
+          } else {
+            actionHtml = `
+              <h3 class="font-gothic text-lg text-emerald-300 mb-1">🧙‍♀️ Vittima dei Lupi individuata!</h3>
+              <div class="p-3 rounded-xl bg-red-950/60 border border-red-400/50 text-center mb-4">
+                <div class="text-xs text-red-200 uppercase tracking-wider mb-1">Stanotte i Lupi vogliono colpire:</div>
+                <div class="font-gothic text-2xl text-white">${consensus.target}</div>
+              </div>
+              <p class="text-xs text-slate-300 mb-3 text-center">Vuoi usare la tua <strong>unica pozione curativa</strong> per salvare ${consensus.target}?</p>
+              <div class="grid grid-cols-1 gap-2.5">
+                <button id="btn-witch-save" class="py-3.5 rounded-xl text-sm font-bold border transition-all
+                  ${savedThisNight ? "bg-emerald-700 border-emerald-300 text-white" : "btn-parchment"}">
+                  ${savedThisNight ? `✅ Pozione assegnata a ${consensus.target}` : `🧪 Sì, salva ${consensus.target}`}
+                </button>
+                <button id="btn-witch-skip" class="py-2.5 rounded-xl text-xs border transition-all
+                  ${!savedThisNight ? "bg-slate-800 border-slate-600 text-slate-200" : "btn-ghost"}">
+                  No, conserva la pozione per un'altra notte
+                </button>
+              </div>
+            `;
+          }
         } else if (p.role === "cacciatore") {
           const chosen = na.hunterTarget || p.hunterTarget;
           const targets = aliveNames.filter(n => n !== myPlayerName);
@@ -1415,8 +1523,9 @@
               <p class="text-xs text-slate-400">Scrivi i nomi reali dei partecipanti e premi Salva per aggiornare tutti i cellulari.</p>
             </div>
             <div class="flex gap-2">
-              <button id="master-mode-8" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 8 ? "btn-parchment" : "btn-ghost"}">8 Giocatori</button>
-              <button id="master-mode-9" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 9 ? "btn-parchment" : "btn-ghost"}">9 Giocatori</button>
+              <button id="master-mode-8" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 8 ? "btn-parchment" : "btn-ghost"}">8</button>
+              <button id="master-mode-9" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 9 ? "btn-parchment" : "btn-ghost"}">9</button>
+              <button id="master-mode-10" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 10 ? "btn-parchment" : "btn-ghost"}">10</button>
             </div>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-3">
@@ -1519,18 +1628,20 @@
       if (m8) m8.onclick = () => saveGameState(createInitialGameState(8));
       const m9 = $("mode-9");
       if (m9) m9.onclick = () => saveGameState(createInitialGameState(9));
+      const m10 = $("mode-10");
+      if (m10) m10.onclick = () => saveGameState(createInitialGameState(10));
 
       const mm8 = $("master-mode-8");
       if (mm8) mm8.onclick = () => saveGameState(createInitialGameState(8));
       const mm9 = $("master-mode-9");
       if (mm9) mm9.onclick = () => saveGameState(createInitialGameState(9));
+      const mm10 = $("master-mode-10");
+      if (mm10) mm10.onclick = () => saveGameState(createInitialGameState(10));
 
-      // Save custom roster names from PC Master
       const saveRosterBtn = $("btn-save-roster");
       if (saveRosterBtn) saveRosterBtn.onclick = async () => {
         const inputs = [...document.querySelectorAll("[data-roster-idx]")];
         const rawNames = inputs.map((inp, idx) => inp.value.trim() || `Giocatore ${idx + 1}`);
-        // Evita nomi duplicati aggiungendo un numero se necessario
         const seen = new Set();
         const uniqueNames = rawNames.map(n => {
           let candidate = n;
@@ -1546,7 +1657,6 @@
         showToast("Nomi salvati e lobby aggiornata per tutti!");
       };
 
-      // Narrator full intro speech
       const introBtn = $("btn-narrator-intro");
       if (introBtn) introBtn.onclick = () => {
         ensureAudioContext();
@@ -1627,14 +1737,32 @@
         }
       };
 
+      // Wolf vote with live visibility for partners
       document.querySelectorAll("[data-wolf-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
+          if (!next.nightActions.wolfVotes) next.nightActions.wolfVotes = {};
           next.nightActions.wolfVotes[myPlayerName] = btn.dataset.wolfVote;
           await saveGameState(next);
           showToast(`Voto lupo: ${btn.dataset.wolfVote}`);
         };
       });
+
+      // Witch healing potion actions
+      const witchSaveBtn = $("btn-witch-save");
+      if (witchSaveBtn) witchSaveBtn.onclick = async () => {
+        const next = structuredClone(gameState);
+        next.nightActions.witchSave = true;
+        await saveGameState(next);
+        showToast("Pozione curativa pronta!");
+      };
+      const witchSkipBtn = $("btn-witch-skip");
+      if (witchSkipBtn) witchSkipBtn.onclick = async () => {
+        const next = structuredClone(gameState);
+        next.nightActions.witchSave = false;
+        await saveGameState(next);
+        showToast("Hai deciso di conservare la pozione.");
+      };
 
       document.querySelectorAll("[data-hunter-night-target]").forEach(btn => {
         btn.onclick = async () => {
