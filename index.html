@@ -81,7 +81,6 @@
 <body class="antialiased selection:bg-amber-200 selection:text-slate-900">
   <!-- App Root -->
   <div id="app" class="min-h-screen w-full flex flex-col">
-    <!-- Loading Screen -->
     <div id="loading-screen" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
       <div class="text-5xl mb-4 pulse-moon rounded-full p-4 bg-slate-900/80 border border-amber-200/30">🌕</div>
       <h1 class="font-gothic text-3xl text-[#e2c799] tracking-wider mb-2">Lupus in Tabula</h1>
@@ -89,7 +88,7 @@
     </div>
   </div>
 
-  <!-- Custom Modal (replaces alert/confirm) -->
+  <!-- Custom Modal -->
   <div id="modal-overlay" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
     <div class="gothic-card rounded-2xl max-w-md w-full p-6 text-center">
       <div id="modal-icon" class="text-4xl mb-3">⚠️</div>
@@ -109,10 +108,9 @@
       getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-    // --- CONSTANTS & ROSTER ---
-    const ALL_PLAYERS = ["Ivan", "Diego", "Carlo", "Cri", "Ale", "Franci", "Gio", "Giuli", "Ele"];
-    const PLAYERS_8 = ALL_PLAYERS.slice(0, 8);
-    const PLAYERS_9 = ALL_PLAYERS.slice(0, 9);
+    // --- CONSTANTS & DEFAULT ROSTER ---
+    const DEFAULT_NAMES_8 = Array.from({ length: 8 }, (_, i) => `Giocatore ${i + 1}`);
+    const DEFAULT_NAMES_9 = Array.from({ length: 9 }, (_, i) => `Giocatore ${i + 1}`);
 
     const ROLE_META = {
       lupo: {
@@ -129,7 +127,7 @@
         icon: "🔮",
         color: "text-purple-300",
         badge: "bg-purple-950/70 border-purple-400/40 text-purple-200",
-        desc: "Ogni notte puoi indagare un giocatore vivo e scoprire se è un LUPO o NON è un Lupo. Se indaghi il Criceto Mannaro, esso muore!"
+        desc: "Ogni notte puoi indagare UN giocatore vivo e scoprire immediatamente se è un LUPO o NON è un Lupo. Poi la tua sfera si chiude fino alla notte successiva."
       },
       angelo: {
         name: "Angelo Custode",
@@ -197,6 +195,92 @@
       }
     };
 
+    // --- FRASI DRAMMATICHE A ROTAZIONE ---
+    const NARRATOR_LINES = {
+      nightStartFirst: [
+        "La luna piena si alza alta nel cielo. È calata la prima notte sul villaggio. Tutti gli abitanti chiudono gli occhi. Che il terrore abbia inizio.",
+        "Le ombre si allungano tra le case di legno. Le porte si sbarrano. Cala la prima notte: nessuno è al sicuro.",
+        "Un vento gelido spegne le lanterne della piazza. È la prima notte. Scegliete il vostro destino nel silenzio."
+      ],
+      nightStart: [
+        "Il sole muore dietro le montagne. Cala la notte numero {n}. Chiudete gli occhi e trattenete il respiro.",
+        "Le tenebre inghiottono ancora una volta il villaggio. Notte numero {n}: le bestie tornano a cacciare.",
+        "Il coprifuoco è scattato. Nella notte numero {n}, solo le ombre e gli incubi restano svegli.",
+        "Un ululato lontano squarcia il silenzio. È la notte numero {n}. Nessuno apra gli occhi."
+      ],
+      midNightWhisper: [
+        "Qualcosa si muove dietro la finestra... silenzio.",
+        "Un passo leggero nella nebbia... chi sarà la prossima vittima?",
+        "Il tempo sta per scadere. Le ombre prendono la loro decisione.",
+        "Un ramo si spezza nel bosco vicino. Presto sorgerà l'alba."
+      ],
+      dawnNoDeath: [
+        "Il sole sorge timido sulle case. Miracolosamente, stanotte nessuno ha perso la vita. Ma non abbassate la guardia.",
+        "Le campane dell'alba suonano una melodia di sollievo: nessun corpo è stato trovato nella piazza. I lupi hanno fallito.",
+        "La nebbia del mattino si dissolve e tutti gli abitanti sono ancora in vita. Per ora, la morte ha risparmiato il villaggio.",
+        "Qualcuno ha vegliato nell'oscurità: stanotte il sangue non ha macchiato il selciato. Nessun morto."
+      ],
+      dawnOneDeath: [
+        "Un urlo squarcia il silenzio del mattino. Durante la notte è stato trovato senza vita: {names}.",
+        "Il sole non porta conforto oggi. Davanti alla propria porta giace il corpo senza vita di {names}.",
+        "La nebbia dell'alba nascondeva una tragedia. Stanotte la morte si è presa {names}.",
+        "Una lanterna rimasta accesa tutta la notte guida i paesani a una scoperta macabra: {names} non è più tra noi."
+      ],
+      dawnMultiDeath: [
+        "Una notte di sangue ha colpito il villaggio. All'alba vengono trovati senza vita: {names}.",
+        "Il terrore si impadronisce della piazza. La luce del giorno rivela più di una tragedia: {names} sono morti.",
+        "Nessuna pietà sotto la luna piena. Durante la notte abbiamo perso: {names}."
+      ],
+      lynch: [
+        "Il villaggio ha emesso la sua fredda sentenza. {name} sale sul rogo tra gli sguardi silenziosi della folla.",
+        "Le torce si alzano al cielo. Il destino di {name} è segnato: la piazza ha scelto il rogo.",
+        "Il martello del giudizio è calato. {name} viene condannato al rogo dal villaggio."
+      ],
+      lynchExtras: [
+        "Poco dopo, anche {extras} viene trovato senza vita.",
+        "Ma la tragedia non finisce qui: nelle stesse ore, {extras} esala l'ultimo respiro.",
+        "Il destino ha voluto un altro tributo: anche {extras} cade senza vita."
+      ],
+      runoff: [
+        "Attenzione, la piazza è divisa! C'è un pareggio tra {c1} e {c2}. Parte il ballottaggio forzato di trenta secondi: tutti i vivi devono scegliere.",
+        "Le voci si equivalgono nel caos. Ballottaggio immediato tra {c1} e {c2}! Avete trenta secondi per decidere chi condannare."
+      ],
+      newWolf: [
+        "Attenzione! Un brivido corre lungo la schiena del villaggio: c'è un nuovo lupo in città!",
+        "Un nuovo ululato risponde al branco. Da oggi c'è un nuovo lupo in città!"
+      ]
+    };
+
+    function pickLine(key, vars = {}) {
+      const list = NARRATOR_LINES[key] || [""];
+      let line = list[Math.floor(Math.random() * list.length)];
+      Object.entries(vars).forEach(([k, v]) => {
+        line = line.replaceAll(`{${k}}`, v);
+      });
+      return line;
+    }
+
+    function buildIntroSpeech(state) {
+      const roster = getActiveNames(state);
+      const namesFormatted = roster.length > 1
+        ? roster.slice(0, -1).join(", ") + " e " + roster[roster.length - 1]
+        : roster[0];
+
+      const rolesList = state.playerCount === 8
+        ? "due Lupi Mannari, il Veggente, l'Angelo Custode, il Cacciatore, due Amanti uniti dal destino, e il misterioso Criceto Mannaro."
+        : "due Lupi Mannari, il Veggente, l'Angelo Custode, il Cacciatore, il Medium, il Mitomane, Cupido, e il misterioso Criceto Mannaro.";
+
+      return (
+        `Buonasera... Sono felice di dare il benvenuto a ${namesFormatted}. ` +
+        `Questa sera, il destino del villaggio è nelle vostre mani. ` +
+        `Il gioco si alterna inesorabilmente tra la Notte, della durata di sessanta secondi, in cui le ombre si muovono in silenzio, ` +
+        `e il Giorno, in cui avrete cinque minuti per discutere, accusare e mandare al rogo un sospettato. ` +
+        `In questa partita si nascondono tra voi: ${rolesList} ` +
+        `Non temete se non ricordate ogni dettaglio: appena inizierà la prima notte, sui vostri cellulari troverete sempre la scheda descrittiva del vostro ruolo segreto. ` +
+        `Quando sarete pronti... calerà l'oscurità.`
+      );
+    }
+
     const NIGHT_DURATION_SEC = 60;
     const DAY_DURATION_SEC = 300;
     const RUNOFF_DURATION_SEC = 30;
@@ -217,17 +301,162 @@
     let unsubscribeGame = null;
     let gameState = null;
 
-    // Local session state (strictly per-browser tab)
+    // Local session state
     let myRoleMode = null; // "player" | "screen"
-    let myPlayerName = null; // e.g., "Ivan"
+    let myPlayerName = null;
     let fakeActionClicked = null;
     let localTimerInterval = null;
     let lastSpokenEventId = null;
+    let midNightWhisperedForNight = null;
     let voiceEnabled = true;
+    let musicEnabled = true;
     let cupidSelection = [];
     let isBusyUpdating = false;
 
     const $ = (id) => document.getElementById(id);
+
+    // --- AMBIENT AUDIO ENGINE (Web Audio API) ---
+    let audioCtx = null;
+    let activeAudioMode = "none";
+    let audioLoopTimer = null;
+
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) audioCtx = new AudioContextClass();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function stopAmbientAudio() {
+      if (audioLoopTimer) {
+        clearInterval(audioLoopTimer);
+        audioLoopTimer = null;
+      }
+      activeAudioMode = "none";
+    }
+
+    function playCricketChirp(ctx, timeOffset = 0) {
+      const now = ctx.currentTime + timeOffset;
+      for (let i = 0; i < 4; i++) {
+        const t = now + i * 0.045;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(4100 + Math.random() * 450, t);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.018, t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.038);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.04);
+      }
+    }
+
+    function playNightPad(ctx) {
+      const now = ctx.currentTime;
+      const freqs = [110, 130.81, 164.81];
+      freqs.forEach(f => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(f, now);
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(320, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.015, now + 1.2);
+        gain.gain.linearRampToValueAtTime(0.0001, now + 3.8);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 4.0);
+      });
+    }
+
+    function playLobbySuspensePulse(ctx, step) {
+      const now = ctx.currentTime;
+      const bass = ctx.createOscillator();
+      const bassGain = ctx.createGain();
+      const notes = [65.41, 69.30, 65.41, 61.74];
+      bass.type = "sawtooth";
+      bass.frequency.setValueAtTime(notes[step % notes.length], now);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(180, now);
+
+      bassGain.gain.setValueAtTime(0.0001, now);
+      bassGain.gain.linearRampToValueAtTime(0.045, now + 0.08);
+      bassGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+
+      bass.connect(filter);
+      filter.connect(bassGain);
+      bassGain.connect(ctx.destination);
+      bass.start(now);
+      bass.stop(now + 1.4);
+
+      if (step % 2 === 1) {
+        const chime = ctx.createOscillator();
+        const chimeGain = ctx.createGain();
+        chime.type = "sine";
+        chime.frequency.setValueAtTime(step % 4 === 1 ? 523.25 : 493.88, now + 0.35);
+        chimeGain.gain.setValueAtTime(0.0001, now + 0.35);
+        chimeGain.gain.linearRampToValueAtTime(0.015, now + 0.45);
+        chimeGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+        chime.connect(chimeGain);
+        chimeGain.connect(ctx.destination);
+        chime.start(now + 0.35);
+        chime.stop(now + 1.65);
+      }
+    }
+
+    function syncAmbientAudio() {
+      if (myRoleMode !== "screen" || !musicEnabled || !gameState) {
+        stopAmbientAudio();
+        return;
+      }
+
+      const desired = gameState.phase === "LOBBY"
+        ? "lobby"
+        : gameState.phase === "NIGHT"
+          ? "night"
+          : "none";
+
+      if (desired === activeAudioMode) return;
+      stopAmbientAudio();
+      if (desired === "none") return;
+
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+
+      activeAudioMode = desired;
+      let step = 0;
+
+      if (desired === "lobby") {
+        playLobbySuspensePulse(ctx, step++);
+        audioLoopTimer = setInterval(() => {
+          if (activeAudioMode !== "lobby" || !musicEnabled) return;
+          playLobbySuspensePulse(ctx, step++);
+        }, 1600);
+      } else if (desired === "night") {
+        playNightPad(ctx);
+        playCricketChirp(ctx, 0.2);
+        playCricketChirp(ctx, 1.3);
+        audioLoopTimer = setInterval(() => {
+          if (activeAudioMode !== "night" || !musicEnabled) return;
+          playCricketChirp(ctx, 0.05);
+          if (Math.random() > 0.35) playCricketChirp(ctx, 0.9 + Math.random() * 0.4);
+          if (step % 2 === 0) playNightPad(ctx);
+          step++;
+        }, 2200);
+      }
+    }
 
     function showToast(msg, duration = 3000) {
       const el = $("toast");
@@ -258,12 +487,11 @@
       $("modal-overlay").classList.add("flex");
     }
 
-    function speakText(text) {
+    function speakText(text, options = {}) {
       if (!voiceEnabled || myRoleMode !== "screen") return;
       if (!("speechSynthesis" in window)) return;
       try {
         window.speechSynthesis.cancel();
-        // Rimuove emoji, pittogrammi e simboli decorativi
         const cleanText = String(text || "")
           .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
           .replace(/[•|]/g, " ")
@@ -273,8 +501,8 @@
 
         const utter = new SpeechSynthesisUtterance(cleanText);
         utter.lang = "it-IT";
-        utter.pitch = 0.90;
-        utter.rate = 0.93;
+        utter.pitch = options.pitch ?? 0.88;
+        utter.rate = options.rate ?? 0.88; // Prosodia calma e comprensibile
 
         const voices = window.speechSynthesis.getVoices();
         const itVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith("it"));
@@ -289,8 +517,11 @@
       }
     }
 
-    function createInitialGameState(playerCount = 8) {
-      const activeRoster = playerCount === 9 ? PLAYERS_9 : PLAYERS_8;
+    function createInitialGameState(playerCount = 8, customRoster = null) {
+      const activeRoster = Array.isArray(customRoster) && customRoster.length === playerCount
+        ? customRoster
+        : (playerCount === 9 ? DEFAULT_NAMES_9 : DEFAULT_NAMES_8);
+
       const players = {};
       activeRoster.forEach(name => {
         players[name] = {
@@ -309,8 +540,9 @@
       });
 
       return {
-        phase: "LOBBY", // LOBBY | NIGHT | DAY | RUNOFF | ENDED
+        phase: "LOBBY",
         playerCount,
+        roster: activeRoster,
         dayNumber: 0,
         nightNumber: 0,
         phaseEndsAt: 0,
@@ -347,7 +579,8 @@
     }
 
     function getActiveNames(state) {
-      return state.playerCount === 9 ? PLAYERS_9 : PLAYERS_8;
+      if (Array.isArray(state.roster) && state.roster.length > 0) return state.roster;
+      return state.players ? Object.keys(state.players) : (state.playerCount === 9 ? DEFAULT_NAMES_9 : DEFAULT_NAMES_8);
     }
 
     function addLog(state, text, speech = null, type = "info") {
@@ -407,18 +640,15 @@
       return false;
     }
 
-    // Risolve morti a catena (Cacciatore preventivo + Crepacuore Amanti) senza mai rivelare ruoli
     function applyCascadingDeaths(state, initialDeadSet) {
       let changed = true;
       while (changed) {
         changed = false;
-
-        // 1. Controlla se tra i morti di questo turno c'è il Cacciatore con bersaglio preventivo
         for (const name of [...initialDeadSet]) {
           const pl = state.players[name];
           if (pl && pl.role === "cacciatore" && pl.hunterTarget) {
             const target = pl.hunterTarget;
-            pl.hunterTarget = null; // Scatta una sola volta
+            pl.hunterTarget = null;
             if (state.players[target]?.alive) {
               state.players[target].alive = false;
               initialDeadSet.add(target);
@@ -426,8 +656,6 @@
             }
           }
         }
-
-        // 2. Controlla se uno degli Amanti è morto → crepacuore silenzioso
         if (state.lovers && state.lovers.length === 2) {
           const [l1, l2] = state.lovers;
           if (initialDeadSet.has(l1) && state.players[l2]?.alive) {
@@ -487,12 +715,8 @@
       next.winner = null;
       next.announcement = "È calata la prima notte sul villaggio...";
       next.logs = [];
-      addLog(
-        next,
-        `NOTTE 1: Tutti chiudono gli occhi. I ruoli attivi hanno ${NIGHT_DURATION_SEC} secondi.`,
-        "È calata la prima notte sul villaggio. Tutti gli abitanti chiudono gli occhi. Che la caccia abbia inizio.",
-        "night"
-      );
+      const speech = pickLine("nightStartFirst");
+      addLog(next, `NOTTE 1: Tutti chiudono gli occhi. I ruoli attivi hanno ${NIGHT_DURATION_SEC} secondi.`, speech, "night");
 
       await saveGameState(next);
     }
@@ -505,22 +729,19 @@
         const actions = next.nightActions || {};
         const activeNames = getActiveNames(next);
         const announcements = [];
-        const speechParts = ["Il sole sorge sul villaggio."];
+        const speechParts = [];
         const newlyDead = new Set();
 
-        // 0. Salva scelta preventiva del Cacciatore
         const hunterName = activeNames.find(n => next.players[n].role === "cacciatore" && next.players[n].alive);
         if (hunterName && actions.hunterTarget) {
           next.players[hunterName].hunterTarget = actions.hunterTarget;
         }
 
-        // 1. Cupid link (Night 1)
         if (next.nightNumber === 1 && !next.cupidDone && Array.isArray(actions.cupidTargets) && actions.cupidTargets.length === 2) {
           next.lovers = [...actions.cupidTargets];
           next.cupidDone = true;
         }
 
-        // 2. Mitomane copy (Night 2)
         let newWolfAlert = false;
         if (next.nightNumber === 2 && !next.mitomaneDone && actions.mitomaneTarget) {
           const mitoName = activeNames.find(n => next.players[n].originalRole === "mitomane" && next.players[n].alive);
@@ -541,14 +762,12 @@
           }
         }
 
-        // 3. Angel protection
         const protectedName = actions.angelTarget || null;
         const angelName = activeNames.find(n => next.players[n].role === "angelo" && next.players[n].alive);
         if (angelName && protectedName) {
           next.players[angelName].lastProtected = protectedName;
         }
 
-        // 4. Wolf kill (majority or random among wolf votes)
         const wolfVoteValues = Object.values(actions.wolfVotes || {}).filter(Boolean);
         let wolfTarget = null;
         if (wolfVoteValues.length > 0) {
@@ -568,24 +787,14 @@
           }
         }
 
-        // 5. Seer inspect (kills Criceto if inspected!)
         if (actions.seerTarget && next.players[actions.seerTarget]) {
-          const seerName = activeNames.find(n => next.players[n].role === "veggente" && next.players[n].alive);
           const targetRole = next.players[actions.seerTarget].role;
-          if (seerName) {
-            const isWolf = targetRole === "lupo";
-            next.players[seerName].seerHistory = [
-              { night: next.nightNumber, target: actions.seerTarget, isWolf },
-              ...(next.players[seerName].seerHistory || [])
-            ];
-          }
           if (targetRole === "criceto" && next.players[actions.seerTarget].alive) {
             next.players[actions.seerTarget].alive = false;
             newlyDead.add(actions.seerTarget);
           }
         }
 
-        // 6. Medium result (from Night 2 onwards)
         if (next.nightNumber >= 2 && next.lastLynched) {
           const mediumName = activeNames.find(n => next.players[n].role === "medium" && next.players[n].alive);
           if (mediumName) {
@@ -598,24 +807,23 @@
           }
         }
 
-        // 7. Cascading deaths (Hunter preventivo + Heartbreak Amanti) - ZERO role leaks
         const deadList = applyCascadingDeaths(next, newlyDead);
 
         if (deadList.length === 0) {
           announcements.push("Nessuno è morto stanotte.");
-          speechParts.push("Miracolosamente, nessuno è morto durante la notte.");
+          speechParts.push(pickLine("dawnNoDeath"));
         } else if (deadList.length === 1) {
           announcements.push(`Stanotte è stato trovato senza vita: ${deadList[0]}.`);
-          speechParts.push(`Durante la notte è stato trovato senza vita ${deadList[0]}.`);
+          speechParts.push(pickLine("dawnOneDeath", { names: deadList[0] }));
         } else {
           const namesStr = shuffle(deadList).join(", ");
           announcements.push(`Stanotte sono stati trovati senza vita: ${namesStr}.`);
-          speechParts.push(`Durante la notte sono stati trovati senza vita: ${namesStr}.`);
+          speechParts.push(pickLine("dawnMultiDeath", { names: namesStr }));
         }
 
         if (newWolfAlert) {
           announcements.push("Attenzione: c'è un nuovo lupo in città!");
-          speechParts.push("Attenzione. C'è un nuovo lupo in città.");
+          speechParts.push(pickLine("newWolf"));
         }
 
         const fullAnnouncement = announcements.join(" ");
@@ -627,7 +835,6 @@
           return;
         }
 
-        // Transition to DAY
         next.dayNumber = next.nightNumber;
         next.phase = "DAY";
         next.phaseEndsAt = Date.now() + DAY_DURATION_SEC * 1000;
@@ -644,17 +851,16 @@
       next.players[victimName].alive = false;
       next.lastLynched = victimName;
 
-      // Risolve eventuali morti a catena (Cacciatore preventivo / Amanti) senza rivelare alcun ruolo
       const deadList = applyCascadingDeaths(next, newlyDead);
       const extras = deadList.filter(n => n !== victimName);
 
       let msg = `Il villaggio ha condannato al rogo: ${victimName}.`;
-      let speech = `Il villaggio ha emesso la sua sentenza. ${victimName} sale sul rogo.`;
+      let speech = pickLine("lynch", { name: victimName });
 
       if (extras.length > 0) {
         const extraStr = extras.join(", ");
         msg += ` Poco dopo, anche ${extraStr} viene trovato senza vita.`;
-        speech += ` Poco dopo, anche ${extraStr} viene trovato senza vita.`;
+        speech += " " + pickLine("lynchExtras", { extras: extraStr });
       }
 
       addLog(next, msg, speech, "danger");
@@ -665,7 +871,6 @@
         return;
       }
 
-      // Proceed to next Night
       next.nightNumber = next.dayNumber + 1;
       next.phase = "NIGHT";
       next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
@@ -676,7 +881,7 @@
       addLog(
         next,
         `NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`,
-        `È calata la notte numero ${next.nightNumber}. Tutti chiudono gli occhi.`,
+        pickLine("nightStart", { n: next.nightNumber }),
         "night"
       );
       await saveGameState(next);
@@ -705,7 +910,7 @@
           next.phase = "NIGHT";
           next.phaseEndsAt = Date.now() + NIGHT_DURATION_SEC * 1000;
           next.dayVotes = {};
-          addLog(next, `NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`, `È calata la notte numero ${next.nightNumber}.`, "night");
+          addLog(next, `NOTTE ${next.nightNumber}: Il villaggio torna a dormire.`, pickLine("nightStart", { n: next.nightNumber }), "night");
           await saveGameState(next);
           return;
         }
@@ -724,7 +929,7 @@
           addLog(
             next,
             `PAREGGIO! Ballottaggio forzato (30s) tra ${candidates[0]} e ${candidates[1]}. Tutti i vivi devono votare!`,
-            `Attenzione, c'è un pareggio. Parte il ballottaggio forzato tra ${candidates[0]} e ${candidates[1]}. Tutti i vivi devono votare entro trenta secondi.`,
+            pickLine("runoff", { c1: candidates[0], c2: candidates[1] }),
             "danger"
           );
           await saveGameState(next);
@@ -769,10 +974,22 @@
       const el = document.getElementById("live-timer");
       if (el) el.textContent = formatTime(remaining);
 
-      if (myRoleMode === "screen" && remaining <= 0 && !isBusyUpdating) {
-        if (gameState.phase === "NIGHT") resolveNight(gameState);
-        else if (gameState.phase === "DAY") resolveDayVotes(gameState);
-        else if (gameState.phase === "RUNOFF") resolveRunoff(gameState);
+      if (myRoleMode === "screen") {
+        if (
+          gameState.phase === "NIGHT" &&
+          remaining <= 30000 &&
+          remaining > 27000 &&
+          midNightWhisperedForNight !== gameState.nightNumber
+        ) {
+          midNightWhisperedForNight = gameState.nightNumber;
+          speakText(pickLine("midNightWhisper"));
+        }
+
+        if (remaining <= 0 && !isBusyUpdating) {
+          if (gameState.phase === "NIGHT") resolveNight(gameState);
+          else if (gameState.phase === "DAY") resolveDayVotes(gameState);
+          else if (gameState.phase === "RUNOFF") resolveRunoff(gameState);
+        }
       }
     }
 
@@ -824,7 +1041,7 @@
             <span class="text-2xl">🖥️</span>
             <div class="text-left">
               <div class="font-gothic text-base sm:text-lg text-[#e2c799]">SCHERMO / MASTER (PC)</div>
-              <div class="text-xs text-slate-400">Dashboard widescreen, timer gigante e Voce del Vecchio Stregone</div>
+              <div class="text-xs text-slate-400">Personalizza i nomi, avvia la presentazione, musica e Voce Narrante</div>
             </div>
           </button>
         </div>
@@ -848,7 +1065,6 @@
 
       let bodyHtml = "";
 
-      // LOBBY
       if (state.phase === "LOBBY") {
         const readyCount = roster.filter(n => state.players[n].ready).length;
         bodyHtml = `
@@ -872,10 +1088,7 @@
             </div>
           </div>
         `;
-      }
-
-      // ENDED
-      else if (state.phase === "ENDED") {
+      } else if (state.phase === "ENDED") {
         bodyHtml = `
           <div class="gothic-card rounded-2xl p-6 text-center mb-4 border-amber-200/50">
             <div class="text-5xl mb-2">${state.winner?.team === "LUPI" ? "🐺" : state.winner?.team === "CRICETO" ? "🐹" : "🌅"}</div>
@@ -901,10 +1114,7 @@
             </div>
           </div>
         `;
-      }
-
-      // DEAD (Ghost)
-      else if (!p.alive) {
+      } else if (!p.alive) {
         bodyHtml = `
           <div class="gothic-card rounded-2xl p-6 text-center mb-4 opacity-90">
             <div class="text-5xl mb-2">👻</div>
@@ -918,10 +1128,7 @@
             </div>
           ` : ""}
         `;
-      }
-
-      // NIGHT
-      else if (state.phase === "NIGHT") {
+      } else if (state.phase === "NIGHT") {
         let actionHtml = "";
         const na = state.nightActions || {};
 
@@ -957,21 +1164,31 @@
             ${chosen ? `<p class="text-xs text-emerald-300 mt-3">Bersaglio attuale: <strong>${chosen}</strong></p>` : ""}
           `;
         } else if (p.role === "veggente") {
-          const chosen = na.seerTarget;
+          const thisNightCheck = (p.seerHistory || []).find(h => h.night === state.nightNumber);
+          const alreadyChecked = Boolean(thisNightCheck || na.seerTarget);
           const targets = aliveNames.filter(n => n !== myPlayerName);
-          const lastCheck = p.seerHistory?.[0];
           actionHtml = `
             <h3 class="font-gothic text-lg text-purple-300 mb-1">🔮 Indaga un giocatore</h3>
-            ${lastCheck ? `<div class="mb-3 p-2.5 rounded-xl bg-purple-950/60 border border-purple-400/30 text-xs text-purple-100">Ultima indagine (Notte ${lastCheck.night}): <strong>${lastCheck.target}</strong> ${lastCheck.isWolf ? "È UN LUPO 🐺" : "NON è un Lupo ✅"}</div>` : ""}
+            ${thisNightCheck
+              ? `<div class="mb-3 p-3 rounded-xl border text-sm font-semibold text-center
+                  ${thisNightCheck.isWolf ? "bg-red-950/70 border-red-400/60 text-red-100" : "bg-emerald-950/70 border-emerald-400/60 text-emerald-100"}">
+                  Esito immediato (Notte ${thisNightCheck.night}):<br/>
+                  <strong>${thisNightCheck.target}</strong> ${thisNightCheck.isWolf ? "È UN LUPO! 🐺" : "NON è un Lupo ✅"}
+                 </div>
+                 <p class="text-xs text-slate-400 mb-3 text-center">Hai già usato la sfera stanotte. Fingi di attendere fino all'alba.</p>`
+              : `<p class="text-xs text-slate-300 mb-3">Scegli un giocatore per scoprire subito se è un Lupo. Poi il potere si bloccherà fino alla prossima notte.</p>`
+            }
             <div class="grid grid-cols-2 gap-2.5">
               ${targets.map(n => `
-                <button data-seer-target="${n}" class="py-3 px-2 rounded-xl text-sm font-semibold border transition-all
-                  ${chosen === n ? "bg-purple-700 border-purple-300 text-white" : "btn-ghost"}">
-                  ${chosen === n ? "👁️ " : ""}${n}
+                <button
+                  data-seer-target="${n}"
+                  ${alreadyChecked ? "disabled" : ""}
+                  class="py-3 px-2 rounded-xl text-sm font-semibold border transition-all
+                    ${thisNightCheck?.target === n ? "bg-purple-700 border-purple-300 text-white" : alreadyChecked ? "opacity-35 cursor-not-allowed bg-slate-900 border-slate-800 text-slate-500" : "btn-ghost"}">
+                  ${thisNightCheck?.target === n ? "👁️ " : ""}${n}
                 </button>
               `).join("")}
             </div>
-            ${chosen ? `<p class="text-xs text-emerald-300 mt-3">Scelta registrata. Il responso apparirà domani notte!</p>` : ""}
           `;
         } else if (p.role === "angelo") {
           const chosen = na.angelTarget;
@@ -1063,10 +1280,7 @@
             ${actionHtml}
           </div>
         `;
-      }
-
-      // DAY
-      else if (state.phase === "DAY") {
+      } else if (state.phase === "DAY") {
         const myVote = state.dayVotes?.[myPlayerName];
         const voteCounts = {};
         Object.values(state.dayVotes || {}).forEach(t => { if (t) voteCounts[t] = (voteCounts[t] || 0) + 1; });
@@ -1090,10 +1304,7 @@
             </div>
           </div>
         `;
-      }
-
-      // RUNOFF
-      else if (state.phase === "RUNOFF") {
+      } else if (state.phase === "RUNOFF") {
         const [c1, c2] = state.runoffCandidates || [];
         const myVote = state.runoffVotes?.[myPlayerName];
         bodyHtml = `
@@ -1196,6 +1407,41 @@
         </div>
       `).join("");
 
+      const customNamesPanel = state.phase === "LOBBY" ? `
+        <div class="gothic-card rounded-2xl p-4 lg:p-5 border-amber-200/35">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="font-gothic text-lg text-[#e2c799]">✍️ Nomi dei Giocatori Presenti</h2>
+              <p class="text-xs text-slate-400">Scrivi i nomi reali dei partecipanti e premi Salva per aggiornare tutti i cellulari.</p>
+            </div>
+            <div class="flex gap-2">
+              <button id="master-mode-8" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 8 ? "btn-parchment" : "btn-ghost"}">8 Giocatori</button>
+              <button id="master-mode-9" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${state.playerCount === 9 ? "btn-parchment" : "btn-ghost"}">9 Giocatori</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-3">
+            ${roster.map((name, i) => `
+              <div>
+                <label class="block text-[10px] uppercase tracking-wider text-slate-400 mb-1">Giocatore ${i + 1}</label>
+                <input
+                  type="text"
+                  data-roster-idx="${i}"
+                  value="${name.replace(/"/g, "&quot;")}"
+                  maxlength="18"
+                  class="w-full px-3 py-2 rounded-xl bg-slate-900/90 border border-amber-200/25 text-amber-100 text-sm focus:outline-none focus:border-amber-200/70"
+                />
+              </div>
+            `).join("")}
+          </div>
+          <div class="flex flex-wrap gap-3">
+            <button id="btn-save-roster" class="btn-parchment px-5 py-2.5 rounded-xl text-sm">💾 Salva Nomi e Aggiorna Lobby</button>
+            <button id="btn-narrator-intro" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-indigo-900/70 border border-indigo-400/50 text-indigo-100 hover:bg-indigo-800/70 transition-all">
+              🎙️ Presenta Partita e Regole
+            </button>
+          </div>
+        </div>
+      ` : "";
+
       return `
         <div class="flex-1 flex flex-col p-4 lg:p-6 max-w-7xl mx-auto w-full gap-5">
           <!-- Header -->
@@ -1208,13 +1454,18 @@
               </div>
             </div>
 
-            <div class="flex items-center gap-4">
+            <div class="flex flex-wrap items-center justify-center gap-3">
               ${state.phaseEndsAt ? `<div id="live-timer" class="font-gothic text-4xl lg:text-6xl text-[#e2c799] px-5 py-2 rounded-2xl bg-black/50 border border-amber-200/30">${formatTime(state.phaseEndsAt - Date.now())}</div>` : ""}
+              <button id="btn-toggle-music" class="px-4 py-3 rounded-xl text-sm font-semibold border transition-all ${musicEnabled ? "bg-indigo-900/60 border-indigo-400/50 text-indigo-100" : "btn-ghost"}">
+                ${musicEnabled ? "🎵 Musica ON" : "🔇 Musica OFF"}
+              </button>
               <button id="btn-toggle-voice" class="px-4 py-3 rounded-xl text-sm font-semibold border transition-all ${voiceEnabled ? "bg-emerald-900/50 border-emerald-400/50 text-emerald-200" : "btn-ghost"}">
-                ${voiceEnabled ? "🔊 Voce Stregone ON" : "🔇 Voce OFF"}
+                ${voiceEnabled ? "🔊 Voce ON" : "🔇 Voce OFF"}
               </button>
             </div>
           </div>
+
+          ${customNamesPanel}
 
           ${state.phase === "ENDED" && state.winner ? `
             <div class="gothic-card rounded-2xl p-6 text-center border-emerald-400/50">
@@ -1260,16 +1511,50 @@
         root.innerHTML = renderPlayerView(gameState);
       }
       bindEvents();
+      syncAmbientAudio();
     }
 
     function bindEvents() {
-      // Lobby player count toggle
       const m8 = $("mode-8");
       if (m8) m8.onclick = () => saveGameState(createInitialGameState(8));
       const m9 = $("mode-9");
       if (m9) m9.onclick = () => saveGameState(createInitialGameState(9));
 
-      // Claim player name with Firestore Transaction (prevents double-claiming / race conditions)
+      const mm8 = $("master-mode-8");
+      if (mm8) mm8.onclick = () => saveGameState(createInitialGameState(8));
+      const mm9 = $("master-mode-9");
+      if (mm9) mm9.onclick = () => saveGameState(createInitialGameState(9));
+
+      // Save custom roster names from PC Master
+      const saveRosterBtn = $("btn-save-roster");
+      if (saveRosterBtn) saveRosterBtn.onclick = async () => {
+        const inputs = [...document.querySelectorAll("[data-roster-idx]")];
+        const rawNames = inputs.map((inp, idx) => inp.value.trim() || `Giocatore ${idx + 1}`);
+        // Evita nomi duplicati aggiungendo un numero se necessario
+        const seen = new Set();
+        const uniqueNames = rawNames.map(n => {
+          let candidate = n;
+          let count = 2;
+          while (seen.has(candidate)) {
+            candidate = `${n} ${count++}`;
+          }
+          seen.add(candidate);
+          return candidate;
+        });
+
+        await saveGameState(createInitialGameState(uniqueNames.length, uniqueNames));
+        showToast("Nomi salvati e lobby aggiornata per tutti!");
+      };
+
+      // Narrator full intro speech
+      const introBtn = $("btn-narrator-intro");
+      if (introBtn) introBtn.onclick = () => {
+        ensureAudioContext();
+        const speech = buildIntroSpeech(gameState);
+        speakText(speech, { pitch: 0.87, rate: 0.85 });
+        showToast("Il narratore sta presentando la partita...");
+      };
+
       document.querySelectorAll("[data-claim]").forEach(btn => {
         btn.onclick = async () => {
           const name = btn.dataset.claim;
@@ -1299,24 +1584,22 @@
         };
       });
 
-      // Screen/Master mode
       const scr = $("btn-screen-mode");
       if (scr) scr.onclick = () => {
         myRoleMode = "screen";
         myPlayerName = null;
-        speakText("Benvenuti nel villaggio. Io sono la voce del narratore.");
+        ensureAudioContext();
         renderApp();
       };
 
-      // Leave current view
       const leave = $("btn-leave-role");
       if (leave) leave.onclick = () => {
+        stopAmbientAudio();
         myRoleMode = null;
         myPlayerName = null;
         renderApp();
       };
 
-      // Toggle voice on PC screen
       const vBtn = $("btn-toggle-voice");
       if (vBtn) vBtn.onclick = () => {
         voiceEnabled = !voiceEnabled;
@@ -1324,7 +1607,13 @@
         renderApp();
       };
 
-      // Player Ready toggle
+      const mBtn = $("btn-toggle-music");
+      if (mBtn) mBtn.onclick = () => {
+        musicEnabled = !musicEnabled;
+        if (musicEnabled) ensureAudioContext();
+        renderApp();
+      };
+
       const readyBtn = $("btn-toggle-ready");
       if (readyBtn) readyBtn.onclick = async () => {
         const next = structuredClone(gameState);
@@ -1338,7 +1627,6 @@
         }
       };
 
-      // Night Actions
       document.querySelectorAll("[data-wolf-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
@@ -1360,10 +1648,20 @@
 
       document.querySelectorAll("[data-seer-target]").forEach(btn => {
         btn.onclick = async () => {
+          const target = btn.dataset.seerTarget;
           const next = structuredClone(gameState);
-          next.nightActions.seerTarget = btn.dataset.seerTarget;
+          const already = (next.players[myPlayerName].seerHistory || []).some(h => h.night === next.nightNumber);
+          if (already || next.nightActions.seerTarget) return;
+
+          const targetRole = next.players[target]?.role;
+          const isWolf = targetRole === "lupo";
+          next.nightActions.seerTarget = target;
+          next.players[myPlayerName].seerHistory = [
+            { night: next.nightNumber, target, isWolf },
+            ...(next.players[myPlayerName].seerHistory || [])
+          ];
           await saveGameState(next);
-          showToast(`Indagine impostata su ${btn.dataset.seerTarget}`);
+          showToast(isWolf ? `${target} È UN LUPO!` : `${target} NON è un Lupo.`);
         };
       });
 
@@ -1412,7 +1710,6 @@
         };
       });
 
-      // Day Votes
       document.querySelectorAll("[data-day-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
@@ -1422,7 +1719,6 @@
         };
       });
 
-      // Runoff Votes
       document.querySelectorAll("[data-runoff-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
@@ -1432,7 +1728,6 @@
         };
       });
 
-      // Master Controls
       const forceStart = $("btn-force-start");
       if (forceStart) forceStart.onclick = () => startGame(gameState);
 
@@ -1448,13 +1743,13 @@
         showModal({
           icon: "🔄",
           title: "Reset Partita",
-          message: "Vuoi davvero azzerare la partita per tutti i giocatori?",
+          message: "Vuoi davvero azzerare la partita mantenendo i nomi attuali?",
           buttons: [
             { label: "Annulla", className: "btn-ghost px-4 py-2 rounded-xl text-sm" },
             {
               label: "Sì, Reset",
               className: "btn-crimson px-4 py-2 rounded-xl text-sm",
-              onClick: () => saveGameState(createInitialGameState(gameState.playerCount || 8))
+              onClick: () => saveGameState(createInitialGameState(gameState.playerCount || 8, getActiveNames(gameState)))
             }
           ]
         });
