@@ -1094,7 +1094,13 @@
             speakText(pickLine("dayPrompt"));
           }
         }
-
+        if (gameState.phase === "RUNOFF" && !isBusyUpdating) {
+          const aliveNames = getActiveNames(gameState).filter(n => gameState.players[n]?.alive);
+          const allRunoffVoted = aliveNames.length > 0 && aliveNames.every(n => Boolean(gameState.runoffVotes?.[n]));
+          if (allRunoffVoted) {
+            resolveRunoff(gameState);
+          }
+        }
         if (remaining <= 0 && !isBusyUpdating) {
           if (gameState.phase === "NIGHT") resolveNight(gameState);
           else if (gameState.phase === "DAY") resolveDayVotes(gameState);
@@ -1482,23 +1488,41 @@
       } else if (state.phase === "RUNOFF") {
         const [c1, c2] = state.runoffCandidates || [];
         const myVote = state.runoffVotes?.[myPlayerName];
-        bodyHtml = `
-          <div class="gothic-card rounded-2xl p-5 border-red-500/60 mb-4">
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs uppercase tracking-widest text-red-400 font-bold">⚖️ Ballottaggio Forzato</span>
-              <span id="live-timer" class="font-gothic text-xl text-red-300">${formatTime(state.phaseEndsAt - Date.now())}</span>
+        const votedCount = aliveNames.filter(n => Boolean(state.runoffVotes?.[n])).length;
+
+        if (myVote) {
+          bodyHtml = `
+            <div class="gothic-card rounded-2xl p-6 text-center border-amber-200/40 mb-4">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-widest text-amber-300 font-semibold">☀️ Giorno ${state.dayNumber} • Ballottaggio</span>
+                <span id="live-timer" class="font-gothic text-xl text-[#e2c799]">${formatTime(state.phaseEndsAt - Date.now())}</span>
+              </div>
+              <div class="text-4xl mb-2">⏳</div>
+              <h3 class="font-gothic text-xl text-[#e2c799] mb-2">Voto di ballottaggio registrato</h3>
+              <p class="text-sm text-slate-300 mb-3">Hai votato per condannare <strong>${myVote}</strong>.</p>
+              <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-slate-400">
+                In attesa del voto di tutti gli altri giocatori (${votedCount}/${aliveNames.length})...
+              </div>
             </div>
-            <p class="text-sm text-slate-200 mb-4">Pareggio! Devi obbligatoriamente votare uno dei due sospettati:</p>
-            <div class="grid grid-cols-1 gap-3">
-              ${[c1, c2].map(n => `
-                <button data-runoff-vote="${n}" class="py-4 rounded-xl text-lg font-gothic border transition-all
-                  ${myVote === n ? "bg-red-700 border-red-200 text-white" : "btn-crimson opacity-85"}">
-                  ${myVote === n ? "🔥 Votato: " : "Condanna "}${n}
-                </button>
-              `).join("")}
+          `;
+        } else {
+          bodyHtml = `
+            <div class="gothic-card rounded-2xl p-5 border-red-500/60 mb-4">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs uppercase tracking-widest text-red-400 font-bold">⚖️ Ballottaggio Forzato</span>
+                <span id="live-timer" class="font-gothic text-xl text-red-300">${formatTime(state.phaseEndsAt - Date.now())}</span>
+              </div>
+              <p class="text-sm text-slate-200 mb-4">Pareggio! Devi obbligatoriamente votare uno dei due sospettati:</p>
+              <div class="grid grid-cols-1 gap-3">
+                ${[c1, c2].map(n => `
+                  <button data-runoff-vote="${n}" class="py-4 rounded-xl text-lg font-gothic border transition-all btn-crimson opacity-90">
+                    Condanna ${n}
+                  </button>
+                `).join("")}
+              </div>
             </div>
-          </div>
-        `;
+          `;
+        }
       }
 
       const privateRoleCard = (state.phase !== "LOBBY" && state.phase !== "ENDED" && roleInfo) ? `
@@ -1912,12 +1936,21 @@
         };
       });
 
-      document.querySelectorAll("[data-runoff-vote]").forEach(btn => {
+     document.querySelectorAll("[data-runoff-vote]").forEach(btn => {
         btn.onclick = async () => {
           const next = structuredClone(gameState);
+          if (!next.runoffVotes) next.runoffVotes = {};
           next.runoffVotes[myPlayerName] = btn.dataset.runoffVote;
-          await saveGameState(next);
-          showToast(`Voto di ballottaggio: ${btn.dataset.runoffVote}`);
+
+          const aliveNames = getActiveNames(next).filter(n => next.players[n]?.alive);
+          const allVoted = aliveNames.every(n => Boolean(next.runoffVotes[n]));
+
+          if (allVoted && myRoleMode === "screen") {
+            await resolveRunoff(next);
+          } else {
+            await saveGameState(next);
+            showToast(`Voto di ballottaggio registrato: ${btn.dataset.runoffVote}`);
+          }
         };
       });
 
